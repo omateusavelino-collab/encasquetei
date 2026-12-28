@@ -1,0 +1,11 @@
+{
+  "appId": "com.perfil8.app",
+  "appName": "Perfil 8",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#F3EFE6"
+  }
+}
