@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="pt-BR">
+<html lang="pt-BR" data-nome="Escasquetei">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#0f2a17" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="description" content="Perfil 8 em versão digital para PC e Android com tabuleiro em 8, dinâmico em 2D, 2,5D e 3D, de 130 casas, fichas vermelhas, azuis, amarela e cartela-bônus." />
-  <title>Perfil 8: Mesa Digital</title>
+  <meta name="description" content="Escasquetei, jogo de pistas e palpites para PC e Android, com tabuleiro em 8, dinâmico em 2D, 2,5D e 3D, de 130 casas, fichas vermelhas, azuis, amarela e cartela-bônus." />
+  <title>Escasquetei: jogo de pistas e palpites</title>
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="icon" href="./icon.svg" type="image/svg+xml" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -22,11 +22,12 @@
         <div class="brand">
           <div class="brand-mark" aria-hidden="true">8</div>
           <div>
-            <div class="brand-title">PERFIL 8</div>
+            <div class="brand-title">ESCASQUETEI</div>
             <div class="brand-sub" id="topbar-status">Mesa digital pronta para jogar</div>
           </div>
         </div>
         <div class="topbar-actions">
+          <button type="button" class="btn btn--sm btn--ghost" id="btn-devices">Celulares</button>
           <button type="button" class="btn btn--sm btn--ghost" id="btn-rules">Regras</button>
           <button type="button" class="btn btn--sm btn--ghost" id="btn-community">Cartas</button>
           <button type="button" class="btn btn--sm btn--yellow" id="btn-new-game" hidden>Nova partida</button>
@@ -37,17 +38,29 @@
     <main class="main-wrap">
       <!-- SETUP SCREEN -->
       <section id="screen-setup" class="setup-grid" aria-label="Configuração da partida">
-        <div class="cell">
-          <h1 class="setup-hero-title">Perfil 8 na mesa</h1>
+        <div class="cell setup-left">
+          <h1 class="setup-hero-title">Escasquetei</h1>
           <p class="lead">Um tabuleiro em 8 de 130 casas, 20 pistas por carta e fichas vermelhas, amarela e azuis. Joga no PC e no Android.</p>
 
-          <div class="well mt-lg">
+          <div class="well">
             <div class="field-label">Modo de mediação</div>
             <div class="mode-pills" role="group" aria-label="Modo de mediação">
               <button type="button" class="pill-choice" data-mode="auto" aria-pressed="true">Automático</button>
               <button type="button" class="pill-choice" data-mode="human" aria-pressed="false">Mediador humano</button>
             </div>
             <p class="brand-sub mt-sm" id="mode-desc">Todos os jogadores dão palpites na tela; o sistema lê as dicas e valida as respostas.</p>
+          </div>
+
+          <div class="well mt-md">
+            <div class="field-label">Aparelhos</div>
+            <div class="mode-pills" role="group" aria-label="Aparelhos">
+              <button type="button" class="pill-choice" data-device="one" aria-pressed="true">Um aparelho</button>
+              <button type="button" class="pill-choice" data-device="multi" aria-pressed="false">Mesa com celulares</button>
+            </div>
+            <p class="brand-sub mt-sm" id="device-desc">Todo mundo joga neste aparelho.</p>
+            <div class="action-row" id="device-actions" hidden>
+              <button type="button" class="btn btn--sm btn--yellow" id="btn-open-devices">Conectar celulares</button>
+            </div>
           </div>
 
           <div class="well mt-md">
@@ -64,6 +77,7 @@
 
           <div class="action-row mt-lg">
             <button type="button" class="btn btn--primary" id="btn-start-game">Começar partida</button>
+            <button type="button" class="btn btn--ghost" id="btn-join-mode">Entrar como celular de jogador</button>
           </div>
         </div>
 
@@ -109,7 +123,7 @@
           <div class="scoreboard" id="scoreboard" aria-label="Placar dos jogadores"></div>
 
           <div class="legend" aria-label="Legenda do tabuleiro">
-            <span class="legend-chip"><span class="legend-ramp" aria-hidden="true"></span>Da borda ao centro: começo ao fim</span>
+            <span class="legend-chip"><span class="legend-ramp" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span>Da borda ao centro: começo ao fim</span>
             <span class="legend-chip"><span class="legend-swatch legend-swatch--bonus" aria-hidden="true">?</span>Bônus</span>
             <span class="legend-chip"><span class="legend-swatch legend-swatch--blue" aria-hidden="true">A</span>Ficha Azul</span>
             <span class="legend-chip"><span class="legend-swatch legend-swatch--finish"><svg viewBox="0 0 4 4" aria-hidden="true"><rect x="0" y="0" width="1" height="1"/><rect x="2" y="0" width="1" height="1"/><rect x="1" y="1" width="1" height="1"/><rect x="3" y="1" width="1" height="1"/><rect x="0" y="2" width="1" height="1"/><rect x="2" y="2" width="1" height="1"/><rect x="1" y="3" width="1" height="1"/><rect x="3" y="3" width="1" height="1"/></svg></span>Fim na casa 130</span>
@@ -145,6 +159,7 @@
               <div class="status-banner mt-md" id="turn-banner" role="status" aria-live="polite">
                 Escolha um número de 1 a 20 para revelar a primeira dica.
               </div>
+              <p class="status-banner mt-sm" id="remote-wait" role="status" hidden></p>
 
               <!-- Mediador humano: resposta secreta sob demanda e veredito sempre à vista -->
               <div class="well mt-md mediator-box" id="mediator-panel" hidden>
@@ -170,7 +185,7 @@
 
               <form id="guess-form" class="well" novalidate>
                 <label for="guess-input" class="field-label" id="guess-label">Seu palpite</label>
-                <div class="guess-row">
+                <div class="guess-row" id="guess-row">
                   <input type="text" id="guess-input" class="input" placeholder="Digite sua resposta" autocomplete="off" />
                   <button type="submit" class="btn btn--primary" id="btn-submit-guess">Arriscar</button>
                 </div>
@@ -189,6 +204,45 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <!-- JOIN: este aparelho vira controle de um jogador -->
+      <section id="screen-join" class="remote-wrap" hidden aria-label="Entrar como celular de jogador">
+        <div class="cell">
+          <h1 class="join-title">Entrar como celular</h1>
+          <p class="lead">Este aparelho vira o controle de um jogador. Ele fala direto com o aparelho da mesa, sem internet.</p>
+          <ol class="pair-steps">
+            <li>
+              <p class="pair-step-title">1. Leia o QR que está na mesa</p>
+              <video id="join-video" class="cam" playsinline muted hidden></video>
+              <div class="action-row">
+                <button type="button" class="btn btn--primary" id="join-cam" hidden>Abrir câmera</button>
+              </div>
+              <details class="fallback" id="join-fallback">
+                <summary>Sem câmera? Cole o código da mesa</summary>
+                <label class="field-label" for="join-offer">Código da mesa</label>
+                <textarea id="join-offer" class="input" rows="3" spellcheck="false" autocomplete="off"></textarea>
+                <div class="action-row"><button type="button" class="btn btn--sm btn--yellow" id="join-accept">Continuar</button></div>
+              </details>
+            </li>
+            <li id="join-step2" hidden>
+              <p class="pair-step-title">2. Mostre este QR ao aparelho da mesa</p>
+              <div class="qr-box"><canvas id="join-qr" role="img" aria-label="QR de resposta para a mesa"></canvas></div>
+              <details class="fallback">
+                <summary>Sem câmera na mesa? Copie o código</summary>
+                <textarea id="join-answer" class="input" rows="3" readonly spellcheck="false"></textarea>
+                <div class="action-row"><button type="button" class="btn btn--sm btn--ghost" id="join-copy">Copiar código</button></div>
+              </details>
+            </li>
+          </ol>
+          <p class="status-banner" id="join-status" role="status" hidden></p>
+          <div class="action-row"><button type="button" class="btn btn--ghost" id="join-back">Voltar</button></div>
+        </div>
+      </section>
+
+      <!-- REMOTE: o controle do jogador, desenhado por celulares.js -->
+      <section id="screen-remote" class="remote-wrap" hidden aria-label="Controle do jogador">
+        <div id="remote-root" class="remote-root"></div>
       </section>
     </main>
 
@@ -219,8 +273,8 @@
       <button type="button" class="btn btn--blue" id="btn-confirm-blue-auto">Confirmar palpite azul</button>
     </div>
     <div class="action-row mt-lg" id="blue-human-actions" hidden>
-      <button type="button" class="btn btn--ok" id="btn-blue-human-hit">Acertou</button>
-      <button type="button" class="btn btn--no" id="btn-blue-human-miss">Errou (devolve ficha)</button>
+      <button type="button" class="btn btn--blue" id="btn-blue-human-use">Usar a ficha e palpitar</button>
+      <p class="brand-sub">O mediador julga o palpite, no aparelho dele ou aqui.</p>
     </div>
   </dialog>
 
@@ -244,6 +298,7 @@
         <div class="math-label">Categoria</div>
       </div>
     </div>
+    <p class="status-banner mt-md" id="bonus-remote" role="status" hidden></p>
     <div class="clue-feed mt-md" id="bonus-clues"></div>
     <div class="action-row mt-md">
       <button type="button" class="btn btn--yellow" id="btn-bonus-draw">Pedir próxima dica</button>
@@ -263,7 +318,7 @@
   <!-- DIALOG: RULES -->
   <dialog class="dialog" id="dialog-rules" aria-labelledby="dialog-rules-title">
     <div class="dialog-head">
-      <h2 id="dialog-rules-title">Regras do Perfil 8</h2>
+      <h2 id="dialog-rules-title">Regras do Escasquetei</h2>
       <button type="button" class="btn btn--sm btn--ghost" data-close-dialog="dialog-rules">Fechar</button>
     </div>
     <div class="well">
@@ -281,7 +336,7 @@
       <h2 id="dialog-community-title">Cartas da comunidade</h2>
       <button type="button" class="btn btn--sm btn--ghost" data-close-dialog="dialog-community">Fechar</button>
     </div>
-    <p>Crie suas próprias cartas no estilo das 40 cartas de fãs do Perfil 8. Elas ficam salvas neste navegador.</p>
+    <p>Crie suas próprias cartas, no mesmo formato das cartas do baralho. Elas ficam salvas neste navegador.</p>
     <form id="community-form" class="mt-md">
       <div class="field">
         <label class="field-label" for="comm-cat">Categoria</label>
@@ -322,8 +377,56 @@
     </div>
   </dialog>
 
+
+  <!-- DIALOG: CELULARES (quem joga onde) -->
+  <dialog class="dialog" id="dialog-devices" aria-labelledby="dialog-devices-title">
+    <div class="dialog-head">
+      <h2 id="dialog-devices-title">Celulares</h2>
+      <button type="button" class="btn btn--sm btn--ghost" data-close-dialog="dialog-devices">Fechar</button>
+    </div>
+    <p>Cada pessoa pode jogar no próprio celular. No modo mediador humano, só o celular do mediador mostra a resposta secreta. Quem não conectar joga neste aparelho.</p>
+    <div class="seat-list" id="seat-list"></div>
+    <p class="brand-sub mt-md" id="devices-help"></p>
+  </dialog>
+
+  <!-- DIALOG: PAREAR UM CELULAR -->
+  <dialog class="dialog" id="dialog-pair" aria-labelledby="pair-title">
+    <div class="dialog-head">
+      <h2 id="pair-title">Conectar celular</h2>
+      <button type="button" class="btn btn--sm btn--ghost" id="pair-close">Fechar</button>
+    </div>
+    <ol class="pair-steps">
+      <li>
+        <p class="pair-step-title">1. No celular, abra o jogo, toque em Entrar como celular e leia este QR</p>
+        <div class="qr-box"><canvas id="pair-qr" role="img" aria-label="QR para o celular do jogador"></canvas></div>
+        <p class="brand-sub" id="pair-offer-state">Preparando o código…</p>
+        <details class="fallback">
+          <summary>Sem câmera no celular? Copie o código</summary>
+          <textarea id="pair-offer" class="input" rows="3" readonly spellcheck="false"></textarea>
+          <div class="action-row"><button type="button" class="btn btn--sm btn--ghost" id="pair-copy">Copiar código</button></div>
+        </details>
+      </li>
+      <li>
+        <p class="pair-step-title">2. Leia o QR que aparecer no celular</p>
+        <video id="pair-video" class="cam" playsinline muted hidden></video>
+        <div class="action-row"><button type="button" class="btn btn--primary" id="pair-cam" hidden>Abrir câmera</button></div>
+        <details class="fallback">
+          <summary>Sem câmera aqui? Cole o código do celular</summary>
+          <label class="field-label" for="pair-answer">Código do celular</label>
+          <textarea id="pair-answer" class="input" rows="3" spellcheck="false" autocomplete="off"></textarea>
+          <div class="action-row"><button type="button" class="btn btn--sm btn--yellow" id="pair-connect">Conectar</button></div>
+        </details>
+      </li>
+    </ol>
+    <p class="status-banner" id="pair-status" role="status" hidden></p>
+  </dialog>
+
   <script src="./cards.js"></script>
   <script src="./board3d.js"></script>
+  <script src="./qr.js"></script>
+  <script src="./rede.js"></script>
+  <script src="./leitor.js"></script>
   <script src="./app.js"></script>
+  <script src="./celulares.js"></script>
 </body>
 </html>

@@ -1,9 +1,9 @@
-// Banco de Cartas — Perfil 8 (Edição Digital)
+// Banco de Cartas do Escasquetei
 // Cada carta tem 20 entradas (dicas ou instruções especiais) e aliases aceitos no modo Mediador Automático.
 
-window.PERFIL8_CATEGORIES = ['Pessoa', 'Lugar', 'Coisa', 'Ano', 'Digital'];
+window.ESCASQUETEI_CATEGORIES = ['Pessoa', 'Lugar', 'Coisa', 'Ano', 'Digital'];
 
-window.PERFIL8_BASE_DECK = [
+window.ESCASQUETEI_BASE_DECK = [
   {
     id: 'p8-01',
     category: 'Digital',

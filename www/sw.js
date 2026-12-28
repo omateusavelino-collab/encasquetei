@@ -1,4 +1,4 @@
-const CACHE_NAME = 'perfil8-v3';
+const CACHE_NAME = 'escasquetei-v1';
 const ASSETS = [
   './',
   './index.html',
@@ -7,7 +7,11 @@ const ASSETS = [
   './base.css',
   './cards.js',
   './board3d.js',
+  './qr.js',
+  './rede.js',
+  './leitor.js',
   './app.js',
+  './celulares.js',
   './manifest.webmanifest',
   './icon.svg'
 ];

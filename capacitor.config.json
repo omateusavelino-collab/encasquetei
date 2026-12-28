@@ -1,11 +1,11 @@
 {
-  "appId": "com.perfil8.app",
-  "appName": "Perfil 8",
+  "appId": "com.escasquetei.app",
+  "appName": "Escasquetei",
   "webDir": "www",
   "server": {
     "androidScheme": "https"
   },
   "android": {
-    "backgroundColor": "#F3EFE6"
+    "backgroundColor": "#0f2a17"
   }
 }

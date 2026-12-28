@@ -1,0 +1,411 @@
+/* Mesa com celulares.
+   A mesa (aparelho com o tabuleiro) guarda o estado do jogo e manda a cada celular só o que ele pode ver.
+   O celular manda pedidos curtos ("abri a dica 7", "palpite: X"); a mesa confere assento, vez e tamanho antes de aceitar.
+   Lê as globais de app.js (state, elGame, renderAll, ...) e de rede.js, qr.js e leitor.js. */
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var R = window.REDE;
+  var PERMITIDOS = { pick: 1, guess: 1, pass: 1, blue: 1, verdict: 1, skip: 1, bonusDraw: 1, bonusGuess: 1 };
+  var modoCelular = false;
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function oklchRgb(txt) {
+    var m = /oklch\(\s*([\d.]+)(%?)\s+([\d.]+)\s+([\d.]+)/.exec(txt || '');
+    if (!m) return null;
+    var L = parseFloat(m[1]) / (m[2] ? 100 : 1), C = parseFloat(m[3]), h = parseFloat(m[4]) * Math.PI / 180;
+    var a = C * Math.cos(h), b = C * Math.sin(h);
+    var l_ = L + 0.3963377774 * a + 0.2158037573 * b, m_ = L - 0.1055613458 * a - 0.0638541728 * b, s_ = L - 0.0894841775 * a - 1.291485548 * b;
+    var l = l_ * l_ * l_, mm = m_ * m_ * m_, ss = s_ * s_ * s_;
+    var lin = [4.0767416621 * l - 3.3077115913 * mm + 0.2309699292 * ss, -1.2684380046 * l + 2.6097574011 * mm - 0.3413193965 * ss, -0.0041960863 * l - 0.7034186147 * mm + 1.707614701 * ss];
+    var c = lin.map(function (x) { x = Math.min(1, Math.max(0, x)); return Math.round((x <= 0.0031308 ? 12.92 * x : 1.055 * Math.pow(x, 1 / 2.4) - 0.055) * 255); });
+    return 'rgb(' + c.join(',') + ')';
+  }
+  function cssCor(token) {
+    return oklchRgb(getComputedStyle(document.documentElement).getPropertyValue(token)) || getComputedStyle(document.body).color;
+  }
+  function pinta(canvas, dados) {
+    return window.QR.desenha(canvas, dados, { escuro: cssCor('--color-qr-ink'), claro: cssCor('--color-qr-paper') });
+  }
+  function aviso(p, msg, tom) {
+    p.hidden = !msg; p.textContent = msg || '';
+    p.className = 'status-banner' + (tom ? ' status-banner--' + tom : '');
+  }
+  function copia(texto, area) {
+    if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(texto).catch(function () { area.select(); }); }
+    else { area.focus(); area.select(); }
+  }
+  function urlDoCodigo(cod) {
+    return /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#j=' + cod : cod;
+  }
+
+  /* ---------- assentos ---------- */
+  function assentos() {
+    if (!elGame.hidden && state.players.length) return state.players.map(function (p) { return { id: p.id, nome: p.name, ci: p.colorIdx }; });
+    return Array.prototype.map.call(elSetupPlayers.querySelectorAll('input'), function (inp, i) { return { id: i, nome: inp.value.trim() || 'Jogador ' + (i + 1), ci: i }; });
+  }
+
+  /* ---------- visão de cada celular ---------- */
+  function buildView(seat) {
+    if (elGame.hidden || !state.players.length) return { ph: 'lobby', seat: seat, nome: (assentos()[seat] || {}).nome || '' };
+    var p = state.players[seat];
+    if (!p) return { ph: 'fora' };
+    var card = currentCard(), human = state.mode === 'human', isMed = human && seat === state.mediatorIndex;
+    var turn = state.players[state.turnIndex], used = state.revealedClues.size;
+    var bonus = state.bonus && !state.bonus.finished ? state.bonus : null;
+    var grid = [];
+    for (var n = 1; n <= 20; n++) { var r = state.revealedClues.get(n); grid.push(r ? (r.special ? 2 : 1) : 0); }
+    var v = {
+      ph: state.winner ? 'fim' : 'jogo', seat: seat, nome: p.name, ci: p.colorIdx,
+      rodada: state.roundNumber, cat: card.category, modo: state.mode,
+      vez: state.turnIndex, vezNome: turn ? turn.name : '',
+      med: isMed, minhaVez: seat === state.turnIndex && !state.roundEnded && !isMed,
+      abriu: state.hasPickedClueThisTurn, fimRod: state.roundEnded,
+      usadas: used, premio: Math.max(1, 20 - used), azuisMesa: state.bluePool, minhasAzuis: p.blueChips,
+      grade: grid,
+      feed: Array.from(state.revealedClues.entries()).reverse().map(function (e) { return [e[0], e[1].text]; }),
+      banner: state.banner,
+      pl: state.players.map(function (q, i) { return { n: q.name, p: q.pos, c: q.colorIdx, b: q.blueChips, e: state.eliminated.has(i) ? 1 : 0, t: i === state.turnIndex ? 1 : 0, m: human && i === state.mediatorIndex ? 1 : 0 }; }),
+      vencedor: state.winner
+    };
+    if (isMed) { var c = judgeContext(); v.segredo = card.answer; v.juiz = { pode: c.can, tipo: c.kind, quem: c.who ? c.who.name : '' }; }
+    if (bonus) {
+      var cnt = bonus.cluesDrawn.length;
+      v.bonus = { quem: state.players[bonus.playerIdx].name, meu: bonus.playerIdx === seat, cat: bonus.card.category, dicas: bonus.cluesDrawn.slice(), premio: BONUS_REWARDS[cnt - 1] || 2, pode: cnt < 5 && !bonus.finished };
+      if (isMed) v.bonus.segredo = bonus.card.answer;
+    }
+    if (state.blueReq != null) v.azul = { quem: state.players[state.blueReq].name, meu: state.blueReq === seat };
+    return v;
+  }
+
+  var fila = false;
+  window.pushViews = function () {
+    if (fila || !R) return;
+    fila = true;
+    setTimeout(function () {
+      fila = false;
+      Object.keys(R.mesa.salas).forEach(function (k) { var s = +k; if (R.mesa.ligada(s)) R.mesa.envia(s, { k: 'v', v: buildView(s) }); });
+    }, 30);
+  };
+
+  /* ---------- pedidos que chegam dos celulares ---------- */
+  function texto(t) { return typeof t === 'string' ? t.slice(0, 80) : ''; }
+  function remoto(seat, m) {
+    if (!m || !PERMITIDOS[m.a] || elGame.hidden || !state.players[seat]) return;
+    var human = state.mode === 'human', isMed = human && seat === state.mediatorIndex;
+    var livre = !state.bonus && state.blueReq == null && !state.roundEnded;
+    switch (m.a) {
+      case 'pick':
+        if (livre && seat === state.turnIndex && !isMed && Number.isInteger(m.n) && m.n >= 1 && m.n <= 20 && (human || !state.hasPickedClueThisTurn)) onCluePick(m.n);
+        break;
+      case 'guess':
+        if (livre && !human && seat === state.turnIndex && state.hasPickedClueThisTurn) submitGuess(texto(m.t), false);
+        break;
+      case 'pass':
+        if (livre && !human && seat === state.turnIndex) passAction();
+        break;
+      case 'blue':
+        if (isMed) break;
+        if (human) requestBlue(seat); else blueGuessAuto(seat, texto(m.t));
+        break;
+      case 'verdict':
+        if (isMed) applyVerdict(m.v === 1 || m.v === true);
+        break;
+      case 'skip':
+        if (isMed) skipCard();
+        break;
+      case 'bonusDraw':
+        if (state.bonus && (state.bonus.playerIdx === seat || isMed)) drawNextBonusClue();
+        break;
+      case 'bonusGuess':
+        if (state.bonus && !human && state.bonus.playerIdx === seat) bonusGuessAuto(texto(m.t));
+        break;
+    }
+  }
+
+  /* ---------- lista de celulares e pareamento (mesa) ---------- */
+  var seatEmPareamento = null, camAtiva = null;
+  var ROT = { fora: 'Neste aparelho', pareando: 'Conectando', ligada: 'Celular conectado', caiu: 'Caiu, joga neste aparelho' };
+
+  function renderDevices() {
+    var box = $('seat-list'); box.innerHTML = '';
+    assentos().forEach(function (a) {
+      var est = R.mesa.estado(a.id), row = el('div', 'seat-row');
+      var dot = el('span', 'pawn-dot'); styleDot(dot, a.ci);
+      var nome = el('span', 'seat-name', a.nome), st = el('span', 'seat-state' + (est === 'ligada' ? ' seat-state--on' : ''), ROT[est] || ROT.fora);
+      var bt = el('button', 'btn btn--sm ' + (est === 'ligada' ? 'btn--ghost' : 'btn--yellow'), est === 'ligada' ? 'Desconectar' : est === 'caiu' ? 'Reconectar' : 'Conectar celular');
+      bt.type = 'button';
+      bt.addEventListener('click', function () { if (est === 'ligada') { R.mesa.solta(a.id); } else abrePar(a); });
+      row.append(dot, nome, st, bt); box.appendChild(row);
+    });
+    $('devices-help').textContent = R.suportada ? '' : 'Este navegador não tem WebRTC, então a conexão entre celulares não está disponível.';
+  }
+  function abreDevices() { renderDevices(); $('dialog-devices').showModal(); }
+
+  function paraCamera() { if (camAtiva) { camAtiva.para(); camAtiva = null; } }
+
+  async function abrePar(a) {
+    seatEmPareamento = a.id;
+    $('pair-title').textContent = 'Conectar o celular de ' + a.nome;
+    $('pair-offer').value = ''; $('pair-answer').value = ''; $('pair-offer-state').textContent = 'Preparando o código…';
+    aviso($('pair-status'), '');
+    $('pair-cam').hidden = !window.LEITOR.disponivel();
+    $('pair-video').hidden = true;
+    var qr = $('pair-qr'); qr.getContext('2d').clearRect(0, 0, qr.width, qr.height);
+    if (!$('dialog-pair').open) $('dialog-pair').showModal();
+    try {
+      var cod = await R.mesa.pareia(a.id), alvo = urlDoCodigo(cod);
+      if (seatEmPareamento !== a.id) return;
+      pinta(qr, alvo); $('pair-offer').value = alvo;
+      $('pair-offer-state').textContent = 'Código pronto. Vale por esta conexão.';
+    } catch (e) {
+      $('pair-offer-state').textContent = '';
+      aviso($('pair-status'), 'Não deu para gerar o código: ' + e.message, 'err');
+    }
+  }
+  async function conecta(texto) {
+    var id = seatEmPareamento;
+    if (id == null) return false;
+    try {
+      await R.mesa.conclui(id, texto);
+      aviso($('pair-status'), 'Código aceito. Conectando…', 'warn');
+      var ok = await R.mesa.salas[id].espera(15000);
+      if (ok) { aviso($('pair-status'), 'Celular conectado.', 'ok'); paraCamera(); setTimeout(function () { $('dialog-pair').close(); renderDevices(); if (!$('dialog-devices').open) $('dialog-devices').showModal(); }, 700); return true; }
+      aviso($('pair-status'), 'Não conectou. Confira se os dois aparelhos estão na mesma rede Wi-Fi e tente de novo.', 'err');
+    } catch (e) { aviso($('pair-status'), e.message, 'err'); }
+    return false;
+  }
+  $('pair-connect').addEventListener('click', function () { conecta($('pair-answer').value); });
+  $('pair-copy').addEventListener('click', function () { copia($('pair-offer').value, $('pair-offer')); });
+  $('pair-close').addEventListener('click', function () { $('dialog-pair').close(); });
+  $('dialog-pair').addEventListener('close', function () { paraCamera(); var id = seatEmPareamento; seatEmPareamento = null; if (id != null && R.mesa.estado(id) === 'pareando') R.mesa.solta(id); renderDevices(); });
+  $('pair-cam').addEventListener('click', async function () {
+    try {
+      $('pair-video').hidden = false;
+      camAtiva = await window.LEITOR.camera($('pair-video'), function (t) { conecta(t); return true; });
+    } catch (e) { $('pair-video').hidden = true; aviso($('pair-status'), 'Não deu para abrir a câmera. Cole o código do celular.', 'err'); }
+  });
+  $('btn-devices').addEventListener('click', abreDevices);
+  $('btn-open-devices').addEventListener('click', abreDevices);
+
+  if (R) {
+    R.mesa.aoAcao = remoto;
+    R.mesa.aoMudar = function (seat, est) {
+      if ($('dialog-devices').open) renderDevices();
+      if (est === 'ligada' || est === 'caiu' || est === 'fora') { if (!elGame.hidden) renderAll(); window.pushViews(); }
+    };
+  }
+
+  /* ---------- tela inicial: um aparelho ou mesa com celulares ---------- */
+  document.querySelectorAll('[data-device]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      document.querySelectorAll('[data-device]').forEach(function (x) { x.setAttribute('aria-pressed', String(x === b)); });
+      var multi = b.dataset.device === 'multi';
+      $('device-actions').hidden = !multi;
+      $('device-desc').textContent = multi
+        ? 'Este aparelho fica com o tabuleiro. Cada jogador entra pelo próprio celular; quem não conectar joga aqui.'
+        : 'Todo mundo joga neste aparelho.';
+    });
+  });
+
+  /* ---------- celular de jogador ---------- */
+  var camJoin = null;
+  function entraModoCelular() {
+    modoCelular = true;
+    if (typeof preview !== 'undefined' && preview) { preview.destroy(); preview = null; }
+    elSetup.hidden = true; $('screen-join').hidden = false;
+    $('btn-devices').hidden = true; $('btn-community').hidden = true;
+    $('join-cam').hidden = !window.LEITOR.disponivel();
+    elTopbarStatus.textContent = 'Celular de jogador';
+  }
+  function saiModoCelular() {
+    modoCelular = false;
+    if (camJoin) { camJoin.para(); camJoin = null; }
+    R.celular.sai();
+    $('screen-join').hidden = true; $('screen-remote').hidden = true; elSetup.hidden = false;
+    $('btn-devices').hidden = false; $('btn-community').hidden = false;
+    elTopbarStatus.textContent = 'Mesa digital pronta para jogar';
+    syncPreview();
+  }
+  async function aceita(texto) {
+    aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
+    try {
+      var cod = await R.celular.entra(texto);
+      if (camJoin) { camJoin.para(); camJoin = null; }
+      $('join-video').hidden = true;
+      $('join-step2').hidden = false;
+      pinta($('join-qr'), cod); $('join-answer').value = cod;
+      aviso($('join-status'), 'Agora mostre este QR para o aparelho da mesa. Ele conecta sozinho.', 'warn');
+      $('join-step2').scrollIntoView({ block: 'nearest' });
+    } catch (e) { aviso($('join-status'), e.message, 'err'); }
+  }
+  $('btn-join-mode').addEventListener('click', entraModoCelular);
+  $('join-back').addEventListener('click', saiModoCelular);
+  $('join-accept').addEventListener('click', function () { aceita($('join-offer').value); });
+  $('join-copy').addEventListener('click', function () { copia($('join-answer').value, $('join-answer')); });
+  $('join-cam').addEventListener('click', async function () {
+    try {
+      $('join-video').hidden = false;
+      camJoin = await window.LEITOR.camera($('join-video'), function (t) { aceita(t); return true; });
+    } catch (e) { $('join-video').hidden = true; aviso($('join-status'), 'Não deu para abrir a câmera. Cole o código da mesa.', 'err'); }
+  });
+
+  var ultima = null;
+  R.celular.aoVisao = function (v) {
+    ultima = v;
+    if (!modoCelular) return;
+    $('screen-join').hidden = true; $('screen-remote').hidden = false;
+    elTopbarStatus.textContent = v.nome ? 'Celular de ' + v.nome : 'Celular de jogador';
+    desenhaControle(v);
+  };
+  R.celular.aoEstado = function (est) {
+    if (!modoCelular) return;
+    if (est === 'caiu') {
+      $('screen-remote').hidden = false; $('screen-join').hidden = true;
+      var root = $('remote-root'); root.innerHTML = '';
+      var c = el('div', 'cell'); c.append(el('h2', null, 'Conexão perdida'), el('p', 'lead', 'Este celular saiu da conversa com a mesa. Confira o Wi-Fi e entre de novo.'));
+      var b = el('button', 'btn btn--primary', 'Entrar de novo'); b.type = 'button';
+      b.addEventListener('click', function () { $('screen-remote').hidden = true; $('screen-join').hidden = false; $('join-step2').hidden = true; aviso($('join-status'), ''); });
+      c.append(b); root.append(c);
+    }
+  };
+
+  function envia(a) { R.celular.acao(a); }
+
+  function desenhaControle(v) {
+    var root = $('remote-root');
+    var foco = document.activeElement, idFoco = foco && foco.id, valFoco = foco && foco.value, aberto = !!document.querySelector('#remote-root details[open]');
+    root.innerHTML = '';
+    var topo = el('div', 'cell r-head'), dot = el('span', 'pawn-dot'); styleDot(dot, v.ci || 0);
+    var nm = el('div'); nm.append(el('div', 'r-name', v.nome || 'Jogador'), el('div', 'brand-sub', v.ph === 'jogo' ? 'Rodada ' + v.rodada + ', categoria ' + v.cat : 'Conectado à mesa'));
+    topo.append(dot, nm); root.append(topo);
+
+    if (v.ph === 'lobby') { var c0 = el('div', 'cell'); c0.append(el('h2', null, 'Pronto'), el('p', 'lead', 'Este celular está conectado. Aguarde a mesa começar a partida.')); root.append(c0); return; }
+    if (v.ph === 'fora') { var c1 = el('div', 'cell'); c1.append(el('h2', null, 'Fora da partida'), el('p', 'lead', 'A mesa começou com menos jogadores. Este celular não tem assento.')); root.append(c1); return; }
+    if (v.ph === 'fim') { var w = el('div', 'victory'); w.append(el('h3', null, v.vencedor.nome + ' venceu!'), el('p', null, 'Chegou à casa ' + v.vencedor.pos + ' em ' + v.vencedor.round + ' rodadas.')); root.append(w); }
+
+    if (v.banner && v.banner.m) root.append(el('p', 'status-banner' + (v.banner.t && v.banner.t !== 'neutral' ? ' status-banner--' + v.banner.t : ''), v.banner.m));
+
+    // quem joga agora
+    var vez = el('div', 'cell r-turn');
+    var titulo = v.med ? 'Você é o mediador' : v.minhaVez ? 'Sua vez' : 'Vez de ' + v.vezNome;
+    vez.append(el('h2', null, titulo));
+    var dica = v.med ? 'Só você vê a resposta. Julgue os palpites.' : v.minhaVez ? (v.modo === 'human' ? 'Abra uma dica e fale o palpite em voz alta.' : (v.abriu ? 'Digite o palpite ou passe a vez.' : 'Escolha um número de 1 a 20.')) : 'Acompanhe as dicas e espere a sua vez.';
+    vez.append(el('p', 'brand-sub', dica));
+    var mb = el('div', 'math-bar mt-sm');
+    [[v.usadas, 'Fichas vermelhas'], [v.premio, 'Casas ao acertar'], [v.minhasAzuis, 'Suas fichas azuis']].forEach(function (x) {
+      var cel = el('div', 'math-cell'); cel.append(el('div', 'math-val num', String(x[0])), el('div', 'math-label', x[1])); mb.append(cel);
+    });
+    vez.append(mb); root.append(vez);
+
+    // mediador: resposta e veredito
+    if (v.med) {
+      var m = el('div', 'cell r-stack');
+      var sec = el('div', 'secret-box'); var tg = el('button', 'btn btn--sm btn--ghost', 'Espiar a resposta'); tg.type = 'button'; tg.setAttribute('aria-expanded', 'false');
+      var resp = el('div', 'secret-answer', v.bonus && v.bonus.segredo ? v.bonus.segredo : v.segredo); resp.hidden = true;
+      tg.addEventListener('click', function () { resp.hidden = !resp.hidden; tg.textContent = resp.hidden ? 'Espiar a resposta' : 'Esconder a resposta'; tg.setAttribute('aria-expanded', String(!resp.hidden)); });
+      sec.append(el('div', 'brand-sub', 'Resposta secreta, só para você'), resp); m.append(tg, sec);
+      var j = el('div', 'judge');
+      var quem = v.juiz && v.juiz.quem ? v.juiz.quem : 'o jogador';
+      j.append(el('p', 'judge-q', v.juiz && v.juiz.tipo === 'blue' ? 'Ficha Azul de ' + quem : v.juiz && v.juiz.tipo === 'bonus' ? 'Bônus de ' + quem : 'Palpite de ' + quem),
+        el('p', 'judge-hint', v.juiz && v.juiz.pode ? 'Confira com a resposta e marque.' : 'Espere abrirem uma dica para julgar.'));
+      var jr = el('div', 'judge-row');
+      var ok = el('button', 'btn btn--ok btn--lg', 'Acertou'), no = el('button', 'btn btn--no btn--lg', 'Errou');
+      ok.type = no.type = 'button'; ok.disabled = no.disabled = !(v.juiz && v.juiz.pode);
+      ok.addEventListener('click', function () { envia({ a: 'verdict', v: 1 }); }); no.addEventListener('click', function () { envia({ a: 'verdict', v: 0 }); });
+      jr.append(ok, no); j.append(jr); m.append(j);
+      var sk = el('button', 'btn btn--sm btn--ghost mt-sm', 'Pular carta sem vencedor'); sk.type = 'button'; sk.addEventListener('click', function () { envia({ a: 'skip' }); });
+      m.append(sk); root.append(m);
+    }
+
+    // bônus
+    if (v.bonus) {
+      var bc = el('div', 'cell');
+      bc.append(el('h2', null, 'Bônus de ' + v.bonus.quem), el('p', 'brand-sub', 'Categoria ' + v.bonus.cat + '. Vale ' + v.bonus.premio + ' casas agora.'));
+      v.bonus.dicas.forEach(function (t, i) { var it = el('div', 'clue-item' + (i === v.bonus.dicas.length - 1 ? ' clue-item--latest' : '')); it.append(el('span', 'clue-badge', String(i + 1)), el('span', null, t)); bc.append(it); });
+      if ((v.bonus.meu || v.med) && v.bonus.pode) { var bd = el('button', 'btn btn--yellow mt-sm', 'Pedir próxima dica'); bd.type = 'button'; bd.addEventListener('click', function () { envia({ a: 'bonusDraw' }); }); bc.append(bd); }
+      if (v.bonus.meu && v.modo === 'auto') {
+        var fb = el('form', 'guess-row mt-sm'), inb = el('input', 'input'); inb.id = 'r-bonus'; inb.placeholder = 'Seu palpite único'; inb.autocomplete = 'off'; inb.maxLength = 80;
+        var sb = el('button', 'btn btn--primary', 'Responder'); sb.type = 'submit';
+        fb.addEventListener('submit', function (e) { e.preventDefault(); if (inb.value.trim()) envia({ a: 'bonusGuess', t: inb.value }); });
+        fb.append(inb, sb); bc.append(fb);
+      } else if (v.bonus.meu) bc.append(el('p', 'brand-sub mt-sm', 'Diga o palpite em voz alta. O mediador julga.'));
+      root.append(bc);
+    }
+
+    // grade de dicas e palpite
+    if (!v.med && v.ph === 'jogo') {
+      var livre = !v.bonus && !v.azul && !v.fimRod;
+      var podeAbrir = livre && v.minhaVez && (v.modo === 'human' || !v.abriu);
+      var g = el('div', 'clue-grid', null); g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Números das dicas');
+      v.grade.forEach(function (st, i) {
+        var b = el('button', 'clue-num' + (st === 1 ? ' clue-num--used' : st === 2 ? ' clue-num--special' : ''), String(i + 1)); b.type = 'button';
+        b.disabled = st !== 0 || !podeAbrir;
+        if (st === 0) b.addEventListener('click', function () { envia({ a: 'pick', n: i + 1 }); });
+        g.append(b);
+      });
+      var cg = el('div', 'cell'); cg.append(g);
+      if (v.minhaVez && v.modo === 'auto' && livre) {
+        var f = el('form', 'well'), lb = el('label', 'field-label', 'Seu palpite'); lb.setAttribute('for', 'r-guess');
+        var gr = el('div', 'guess-row'), ing = el('input', 'input'); ing.id = 'r-guess'; ing.placeholder = v.abriu ? 'Digite sua resposta' : 'Abra uma dica'; ing.autocomplete = 'off'; ing.maxLength = 80; ing.disabled = !v.abriu;
+        var sg = el('button', 'btn btn--primary', 'Arriscar'); sg.type = 'submit'; sg.disabled = !v.abriu;
+        f.addEventListener('submit', function (e) { e.preventDefault(); if (ing.value.trim()) { envia({ a: 'guess', t: ing.value }); ing.value = ''; } });
+        gr.append(ing, sg); f.append(lb, gr);
+        var ps = el('button', 'btn btn--sm btn--ghost mt-sm', 'Passar sem palpitar'); ps.type = 'button'; ps.addEventListener('click', function () { envia({ a: 'pass' }); });
+        f.append(ps); cg.append(f);
+      }
+      if (v.minhasAzuis > 0 && !v.bonus && !v.azul && !v.fimRod) {
+        var det = el('details', 'fallback'); det.append(el('summary', null, 'Usar Ficha Azul (' + v.minhasAzuis + ')'));
+        if (v.modo === 'auto') {
+          var fa = el('form', 'guess-row'), ia = el('input', 'input'); ia.id = 'r-blue'; ia.placeholder = 'Palpite antecipado'; ia.autocomplete = 'off'; ia.maxLength = 80;
+          var sa = el('button', 'btn btn--blue', 'Gastar ficha'); sa.type = 'submit';
+          fa.addEventListener('submit', function (e) { e.preventDefault(); if (ia.value.trim()) envia({ a: 'blue', t: ia.value }); });
+          fa.append(ia, sa); det.append(fa);
+        } else {
+          var ub = el('button', 'btn btn--blue mt-sm', 'Usar a ficha e palpitar'); ub.type = 'button'; ub.addEventListener('click', function () { envia({ a: 'blue' }); });
+          det.append(el('p', 'brand-sub', 'Fale o palpite em voz alta. O mediador julga.'), ub);
+        }
+        cg.append(det);
+      }
+      if (v.azul) cg.append(el('p', 'status-banner status-banner--warn mt-sm', (v.azul.meu ? 'Você usou' : v.azul.quem + ' usou') + ' a Ficha Azul. Aguarde o palpite.'));
+      root.append(cg);
+    }
+
+    // dicas já reveladas
+    if (v.feed && v.feed.length) {
+      var fd = el('div', 'cell'); fd.append(el('h2', null, 'Dicas abertas'));
+      var lista = el('div', 'clue-feed');
+      v.feed.forEach(function (e, i) { var it = el('div', 'clue-item' + (i === 0 ? ' clue-item--latest' : '')); it.append(el('span', 'clue-badge', String(e[0])), el('span', null, e[1])); lista.append(it); });
+      fd.append(lista); root.append(fd);
+    }
+
+    // posições
+    if (v.pl) {
+      var pc = el('div', 'cell'); pc.append(el('h2', null, 'Posições'));
+      v.pl.forEach(function (q) {
+        var lin = el('div', 'pos-row' + (q.e ? ' pos-row--out' : '') + (q.t ? ' pos-row--turn' : ''));
+        var d = el('span', 'pawn-dot'); styleDot(d, q.c);
+        var barra = el('span', 'pos-bar'), fill = el('span', 'pos-fill'); fill.style.transform = 'scaleX(' + Math.min(1, q.p / 130) + ')'; barra.append(fill);
+        lin.append(d, el('span', 'pos-name', q.n + (q.m ? ' (Med.)' : '')), barra, el('span', 'pos-num num', String(q.p)));
+        pc.append(lin);
+      });
+      root.append(pc);
+    }
+
+    if (idFoco && $(idFoco)) { var e2 = $(idFoco); if (valFoco && e2.value !== undefined) e2.value = valFoco; e2.focus(); }
+    if (aberto) { var d0 = root.querySelector('details'); if (d0) d0.open = true; }
+  }
+
+  // link direto: a mesa mostra um QR com #j=código, que a câmera comum do celular abre
+  if (/^#j=/.test(location.hash)) {
+    entraModoCelular();
+    $('join-offer').value = location.hash;
+    $('join-fallback').open = true;
+    aceita(location.hash);
+  }
+})();

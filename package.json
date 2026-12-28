@@ -1,7 +1,7 @@
 {
-  "name": "perfil-mobile",
+  "name": "escasquetei",
   "version": "1.0.0",
-  "description": "Perfil 8 em versão digital para PC e Android (PWA + APK via Capacitor)",
+  "description": "Escasquetei: jogo de pistas e palpites para PC e Android (PWA + APK via Capacitor)",
   "type": "module",
   "private": true,
   "scripts": {

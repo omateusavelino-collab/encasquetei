@@ -1,4 +1,4 @@
-/* Perfil 8 · tabuleiro em 8, desenhado em canvas e visto em 2D, 2,5D ou 3D.
+/* Escasquetei · tabuleiro em 8, desenhado em canvas e visto em 2D, 2,5D ou 3D.
    A trilha é uma espiral de 131 casas (0 a 130) que contorna os dois lobos do 8 e entra para o centro:
    a cor vai do amarelo da borda ao roxo do miolo, então a cor sempre diz o quanto falta.
    Projeção própria (giro, inclinação, zoom, pan, câmera que segue o peão). Cores só dos tokens do styles.css. */
@@ -727,8 +727,12 @@
     // um lobo leva o nome do jogo, o outro as cinco categorias; o lobo com mais folga fica com as categorias
     if (top.r > bot.r) { var tmp = top; top = bot; bot = tmp; }
     var c = top.r;
-    this.flat('8', top.x, top.y, c * 1.25, th.accent, 800, null, 0, -c * 0.08);
-    this.flat('PERFIL', top.x, top.y, c * 0.36, th.paper, 800, null, 0, c * 0.62);
+    // o nome (de <html data-nome>) vai em duas linhas sob o 8, partido ao meio
+    var nome = (document.documentElement.dataset.nome || 'Escasquetei').toUpperCase();
+    var corte = Math.floor(nome.length / 2);
+    this.flat('8', top.x, top.y, c * 0.9, th.accent, 800, null, 0, -c * 0.42);
+    this.flat(nome.slice(0, corte), top.x, top.y, c * 0.3, th.paper, 800, null, 0, c * 0.2);
+    this.flat(nome.slice(corte), top.x, top.y, c * 0.3, th.paper, 800, null, 0, c * 0.5);
     var ring = bot.r * 0.52, r = bot.r * 0.29;
     for (var k = 0; k < CATS.length; k++) {
       var a = -Math.PI / 2 + (k / CATS.length) * Math.PI * 2;

@@ -7,8 +7,8 @@ const code = readFileSync(cardsPath, 'utf8');
 const sandbox = { window: {} };
 vm.runInNewContext(code, sandbox);
 
-const categories = sandbox.window.PERFIL8_CATEGORIES || [];
-const deck = sandbox.window.PERFIL8_BASE_DECK || [];
+const categories = sandbox.window.ESCASQUETEI_CATEGORIES || [];
+const deck = sandbox.window.ESCASQUETEI_BASE_DECK || [];
 
 if (!categories.length || !deck.length) {
   console.error('Baralho ou categorias não encontrados em www/cards.js');

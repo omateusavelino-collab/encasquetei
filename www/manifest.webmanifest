@@ -1,7 +1,7 @@
 {
-  "name": "Perfil 8 — Mesa Digital",
-  "short_name": "Perfil 8",
-  "description": "Versão digital jogável do Perfil 8 com tabuleiro dinâmico 2D, 2,5D e 3D de 130 casas, fichas vermelhas, azuis, amarela e cartela-bônus.",
+  "name": "Escasquetei: jogo de pistas e palpites",
+  "short_name": "Escasquetei",
+  "description": "Jogo de pistas e palpites com tabuleiro em 8 (2D, 2,5D e 3D), 130 casas, fichas vermelhas, azuis, amarela e cartela-bônus. Joga em um aparelho ou com vários celulares.",
   "start_url": "./index.html",
   "display": "standalone",
   "orientation": "any",

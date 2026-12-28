@@ -1,5 +1,5 @@
-const CATEGORIES = window.PERFIL8_CATEGORIES;
-const BASE_DECK = window.PERFIL8_BASE_DECK;
+const CATEGORIES = window.ESCASQUETEI_CATEGORIES;
+const BASE_DECK = window.ESCASQUETEI_BASE_DECK;
 
 const TOTAL_CELLS = 130;
 const BONUS_CELLS = new Set([8, 16, 24, 33, 42, 51, 60, 69, 78, 87, 96, 105, 114, 122]);
@@ -13,7 +13,8 @@ const PAWN_COLORS = [
   'var(--color-pawn-6)'
 ];
 const BONUS_REWARDS = [10, 8, 6, 4, 2];
-const COMMUNITY_KEY = 'perfil8_community_cards_v1';
+const COMMUNITY_KEY = 'escasquetei_community_cards_v1';
+const LEGACY_COMMUNITY_KEY = 'perfil8_community_cards_v1';
 
 const state = {
   mode: 'auto', // 'auto' | 'human'
@@ -31,6 +32,9 @@ const state = {
   secretVisible: false,
   roundEnded: false,
   bonus: null,
+  blueReq: null,
+  winner: null,
+  banner: { m: '', t: 'neutral' },
   mobileTab: 'round'
 };
 
@@ -70,6 +74,8 @@ const elBtnSubmitGuess = document.getElementById('btn-submit-guess');
 const elBtnPassTurn = document.getElementById('btn-pass-turn');
 const elBtnBlueChip = document.getElementById('btn-blue-chip');
 const elHumanExtra = document.getElementById('human-extra-actions');
+const elGuessRow = document.getElementById('guess-row');
+const elRemoteWait = document.getElementById('remote-wait');
 const elBtnBlueChipHuman = document.getElementById('btn-blue-chip-human');
 const elClueFeed = document.getElementById('clue-feed');
 const elMobileTabs = document.getElementById('mobile-tabs');
@@ -98,7 +104,12 @@ function shuffle(arr) {
 
 function loadCommunityCards() {
   try {
-    const raw = localStorage.getItem(COMMUNITY_KEY);
+    let raw = localStorage.getItem(COMMUNITY_KEY);
+    if (!raw) {
+      // cartas salvas antes da troca de nome: leva para a chave nova
+      raw = localStorage.getItem(LEGACY_COMMUNITY_KEY);
+      if (raw) localStorage.setItem(COMMUNITY_KEY, raw);
+    }
     return raw ? JSON.parse(raw) : [];
   } catch {
     return [];
@@ -133,6 +144,7 @@ function isSpecialClue(text) {
 }
 
 function setBanner(msg, tone = 'neutral') {
+  state.banner = { m: msg, t: tone };
   elTurnBanner.textContent = msg;
   elTurnBanner.className = 'status-banner mt-md';
   if (tone === 'ok') elTurnBanner.classList.add('status-banner--ok');
@@ -257,6 +269,8 @@ function startRound() {
   state.hasPickedClueThisTurn = false;
   state.secretVisible = false;
   state.roundEnded = false;
+  state.blueReq = null;
+  state.winner = null;
 
   if (state.mode === 'human') {
     state.turnIndex = (state.mediatorIndex + 1) % state.players.length;
@@ -300,7 +314,7 @@ function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false) {
 }
 
 function onCluePick(num) {
-  if (state.roundEnded || state.revealedClues.has(num)) return;
+  if (state.roundEnded || state.revealedClues.has(num) || state.bonus || state.blueReq != null) return;
   if (state.mode === 'auto' && state.hasPickedClueThisTurn) {
     setBanner(`${state.players[state.turnIndex].name}, dê seu palpite ou passe a vez antes de abrir outra dica.`, 'warn');
     return;
@@ -396,75 +410,106 @@ function nextRound() {
   startRound();
 }
 
-// Auto Guess Submit
-elGuessForm.addEventListener('submit', (e) => {
-  e.preventDefault();
-  if (state.roundEnded || state.mode !== 'auto') return;
+// ---------- quem joga onde ----------
+// Um assento é remoto quando o celular dele está conectado; se a conexão cai, o assento volta a jogar neste aparelho.
+function isRemote(seat) { return !!(window.REDE && window.REDE.mesa.ligada(seat)); }
+function mediatorRemote() { return state.mode === 'human' && isRemote(state.mediatorIndex); }
 
-  const guess = normalizeText(elGuessInput.value);
-  if (!guess) {
-    elGuessInput.setAttribute('aria-invalid', 'true');
-    setBanner('Digite um palpite antes de enviar.', 'err');
-    elGuessInput.focus();
+function isCorrect(card, raw) {
+  const guess = normalizeText(raw);
+  return !!guess && [card.answer, ...(card.aliases || [])].map(normalizeText).includes(guess);
+}
+
+// Palpite do jogador da vez (modo automático)
+function submitGuess(raw, local) {
+  if (state.roundEnded || state.mode !== 'auto' || state.bonus || state.blueReq != null) return;
+  if (!normalizeText(raw)) {
+    if (local) {
+      elGuessInput.setAttribute('aria-invalid', 'true');
+      setBanner('Digite um palpite antes de enviar.', 'err');
+      elGuessInput.focus();
+    }
     return;
   }
   elGuessInput.removeAttribute('aria-invalid');
-
-  const card = currentCard();
-  const accepted = [card.answer, ...(card.aliases || [])].map(normalizeText);
-
-  if (accepted.includes(guess)) {
+  if (isCorrect(currentCard(), raw)) {
     handleWinRound(state.turnIndex);
   } else {
     elGuessInput.value = '';
     passTurnToNext(true, `${state.players[state.turnIndex].name} errou o palpite e saiu desta rodada.`);
   }
-});
+}
 
-elBtnPassTurn.addEventListener('click', () => {
-  if (state.roundEnded || state.mode !== 'auto') return;
+function passAction() {
+  if (state.roundEnded || state.mode !== 'auto' || state.bonus || state.blueReq != null) return;
   elGuessInput.value = '';
   setBanner(`${state.players[state.turnIndex].name} passou a vez sem palpitar.`);
   passTurnToNext(false);
-});
+}
 
-// Human Mediator Controls
+elGuessForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (isRemote(state.turnIndex)) return;
+  submitGuess(elGuessInput.value, true);
+});
+elBtnPassTurn.addEventListener('click', () => { if (!isRemote(state.turnIndex)) passAction(); });
+
+// Mediador humano: o veredito vale para o bônus, para a Ficha Azul pendente ou para o palpite da vez
+function judgeContext() {
+  if (state.bonus && !state.bonus.finished) return { can: true, kind: 'bonus', who: state.players[state.bonus.playerIdx] };
+  if (state.blueReq != null) return { can: true, kind: 'blue', who: state.players[state.blueReq] };
+  return { can: !state.roundEnded && state.revealedClues.size > 0, kind: 'turn', who: state.players[state.turnIndex] };
+}
+
+function applyVerdict(hit) {
+  if (state.mode !== 'human') return;
+  const ctx = judgeContext();
+  if (!ctx.can) return;
+  if (ctx.kind === 'bonus') { finishBonus(hit); return; }
+  if (ctx.kind === 'blue') {
+    const pid = state.blueReq;
+    state.blueReq = null;
+    consumeBlueChip(pid);
+    if (hit) { handleWinRound(pid); return; }
+    setBanner(`${state.players[pid].name} usou a Ficha Azul e errou. A ficha voltou para a mesa.`, 'warn');
+    renderAll();
+    return;
+  }
+  if (hit) handleWinRound(state.turnIndex);
+  else passTurnToNext(true, `${state.players[state.turnIndex].name} errou e saiu desta rodada.`);
+}
+
+function skipCard() {
+  if (state.roundEnded) return;
+  const card = currentCard();
+  state.roundEnded = true;
+  state.blueReq = null;
+  setBanner(`Carta pulada. A resposta era "${card.answer}".`, 'warn');
+  renderAll();
+  setTimeout(() => nextRound(), 1600);
+}
+
 elBtnToggleSecret.addEventListener('click', () => {
   state.secretVisible = !state.secretVisible;
   elSecretBox.hidden = !state.secretVisible;
   elBtnToggleSecret.textContent = state.secretVisible ? 'Esconder a resposta' : 'Espiar a resposta';
   elBtnToggleSecret.setAttribute('aria-expanded', String(state.secretVisible));
 });
+elBtnMedCorrect.addEventListener('click', () => applyVerdict(true));
+elBtnMedWrong.addEventListener('click', () => applyVerdict(false));
+document.getElementById('btn-skip-card').addEventListener('click', skipCard);
 
-elBtnMedCorrect.addEventListener('click', () => {
-  if (state.roundEnded || state.revealedClues.size === 0) return;
-  handleWinRound(state.turnIndex);
-});
-
-elBtnMedWrong.addEventListener('click', () => {
-  if (state.roundEnded || state.revealedClues.size === 0) return;
-  passTurnToNext(true, `${state.players[state.turnIndex].name} errou e saiu desta rodada.`);
-});
-
-document.getElementById('btn-skip-card').addEventListener('click', () => {
-  if (state.roundEnded) return;
-  const card = currentCard();
-  state.roundEnded = true;
-  setBanner(`Carta pulada. A resposta era "${card.answer}".`, 'warn');
-  renderAll();
-  setTimeout(() => nextRound(), 1600);
-});
-
-// Blue Chip Interrupt
+// Ficha Azul
 function openBlueDialog() {
+  if (state.roundEnded || state.bonus || state.blueReq != null) return;
   const candidates = state.players.filter(
-    (p) => p.blueChips > 0 && !(state.mode === 'human' && p.id === state.mediatorIndex)
+    (p) => p.blueChips > 0 && !isRemote(p.id) && !(state.mode === 'human' && p.id === state.mediatorIndex)
   );
   if (!candidates.length) {
-    setBanner('Nenhum jogador disponível possui Ficha Azul no momento.', 'warn');
+    setBanner('Nenhum jogador deste aparelho tem Ficha Azul. Quem joga no celular usa a ficha pelo próprio celular.', 'warn');
+    renderAll();
     return;
   }
-
   const sel = document.getElementById('blue-player-select');
   sel.innerHTML = '';
   candidates.forEach((p) => {
@@ -473,7 +518,6 @@ function openBlueDialog() {
     opt.textContent = `${p.name} (${p.blueChips} ficha)`;
     sel.appendChild(opt);
   });
-
   const isAuto = state.mode === 'auto';
   document.getElementById('blue-guess-wrap').hidden = !isAuto;
   document.getElementById('blue-auto-actions').hidden = !isAuto;
@@ -481,7 +525,6 @@ function openBlueDialog() {
   document.getElementById('blue-guess-input').value = '';
   document.getElementById('dialog-blue').showModal();
 }
-
 elBtnBlueChip.addEventListener('click', openBlueDialog);
 elBtnBlueChipHuman.addEventListener('click', openBlueDialog);
 
@@ -493,62 +536,54 @@ function consumeBlueChip(playerId) {
   }
 }
 
-document.getElementById('btn-confirm-blue-auto').addEventListener('click', () => {
-  const pid = Number(document.getElementById('blue-player-select').value);
-  const guess = normalizeText(document.getElementById('blue-guess-input').value);
-  if (!guess) return;
-
+function blueGuessAuto(pid, raw) {
+  const p = state.players[pid];
+  if (!p || p.blueChips < 1 || state.roundEnded || state.bonus || state.blueReq != null || state.mode !== 'auto') return false;
+  if (!normalizeText(raw)) return false;
   consumeBlueChip(pid);
-  document.getElementById('dialog-blue').close();
-
-  const card = currentCard();
-  const accepted = [card.answer, ...(card.aliases || [])].map(normalizeText);
-  if (accepted.includes(guess)) {
-    handleWinRound(pid);
-  } else {
-    setBanner(`${state.players[pid].name} gastou a Ficha Azul, mas errou! O turno normal continua.`, 'err');
+  if (isCorrect(currentCard(), raw)) handleWinRound(pid);
+  else {
+    setBanner(`${p.name} gastou a Ficha Azul, mas errou! O turno normal continua.`, 'err');
     renderAll();
   }
-});
+  return true;
+}
 
-document.getElementById('btn-blue-human-hit').addEventListener('click', () => {
-  const pid = Number(document.getElementById('blue-player-select').value);
-  consumeBlueChip(pid);
-  document.getElementById('dialog-blue').close();
-  handleWinRound(pid);
-});
-
-document.getElementById('btn-blue-human-miss').addEventListener('click', () => {
-  const pid = Number(document.getElementById('blue-player-select').value);
-  consumeBlueChip(pid);
-  document.getElementById('dialog-blue').close();
-  setBanner(`${state.players[pid].name} usou a Ficha Azul e errou. A ficha voltou para a mesa.`, 'warn');
+function requestBlue(pid) {
+  const p = state.players[pid];
+  if (!p || p.blueChips < 1 || state.roundEnded || state.bonus || state.blueReq != null || state.mode !== 'human') return false;
+  if (pid === state.mediatorIndex) return false;
+  state.blueReq = pid;
+  setBanner(`${p.name} usou a Ficha Azul e vai palpitar. O mediador julga.`, 'warn');
   renderAll();
+  return true;
+}
+
+document.getElementById('btn-confirm-blue-auto').addEventListener('click', () => {
+  const pid = Number(document.getElementById('blue-player-select').value);
+  const raw = document.getElementById('blue-guess-input').value;
+  if (!normalizeText(raw)) return;
+  document.getElementById('dialog-blue').close();
+  blueGuessAuto(pid, raw);
+});
+document.getElementById('btn-blue-human-use').addEventListener('click', () => {
+  const pid = Number(document.getElementById('blue-player-select').value);
+  document.getElementById('dialog-blue').close();
+  requestBlue(pid);
 });
 
 // Bonus Card (?)
 function openBonusDialog(playerIdx) {
   state.deckIndex += 1;
   const bonusCard = currentCard();
-  state.bonus = {
-    playerIdx,
-    card: bonusCard,
-    cluesDrawn: [],
-    finished: false
-  };
-
+  state.bonus = { playerIdx, card: bonusCard, cluesDrawn: [], finished: false };
   const p = state.players[playerIdx];
   document.getElementById('bonus-intro').textContent =
     `${p.name} parou em uma casa ?! Peça até 5 dicas e dê apenas 1 palpite único.`;
   document.getElementById('bonus-cat').textContent = bonusCard.category;
   document.getElementById('bonus-input').value = '';
   document.getElementById('bonus-secret-line').hidden = true;
-  document.getElementById('bonus-secret-line').textContent = `Resposta: ${bonusCard.answer}`;
-
-  const isAuto = state.mode === 'auto';
-  document.getElementById('bonus-auto-guess').hidden = !isAuto;
-  document.getElementById('bonus-human-actions').hidden = isAuto;
-
+  document.getElementById('bonus-secret-line').textContent = '';
   drawNextBonusClue();
   document.getElementById('dialog-bonus').showModal();
 }
@@ -556,14 +591,12 @@ function openBonusDialog(playerIdx) {
 function drawNextBonusClue() {
   if (!state.bonus || state.bonus.finished) return;
   if (state.bonus.cluesDrawn.length >= 5) return;
-
   const idx = state.bonus.cluesDrawn.length;
   const text = state.bonus.card.clues[idx] || 'Dica extra';
   state.bonus.cluesDrawn.push(text);
-
   if (normalizeText(text).includes('perca')) {
     state.bonus.finished = true;
-    setBanner(`Perca a vez na cartela-bônus! Bônus cancelado.`, 'err');
+    setBanner('Perca a vez na cartela-bônus! Bônus cancelado.', 'err');
     renderBonusDialog();
     setTimeout(() => {
       document.getElementById('dialog-bonus').close();
@@ -572,28 +605,42 @@ function drawNextBonusClue() {
     }, 1500);
     return;
   }
-
   renderBonusDialog();
 }
 
 function renderBonusDialog() {
   if (!state.bonus) return;
   const count = state.bonus.cluesDrawn.length;
+  const isAuto = state.mode === 'auto';
+  const playerLocal = !isRemote(state.bonus.playerIdx);
+  const medLocal = !mediatorRemote();
   document.getElementById('bonus-used').textContent = `${count} / 5`;
   document.getElementById('bonus-prize').textContent = String(BONUS_REWARDS[count - 1] || 2);
-  document.getElementById('btn-bonus-draw').disabled = count >= 5 || state.bonus.finished;
-
+  const canDraw = playerLocal || (!isAuto && medLocal);
+  const drawBtn = document.getElementById('btn-bonus-draw');
+  drawBtn.hidden = !canDraw;
+  drawBtn.disabled = count >= 5 || state.bonus.finished;
+  document.getElementById('bonus-auto-guess').hidden = !isAuto || !playerLocal;
+  document.getElementById('bonus-human-actions').hidden = isAuto || !medLocal;
+  const wait = document.getElementById('bonus-remote');
+  const who = state.players[state.bonus.playerIdx].name;
+  wait.hidden = (isAuto ? playerLocal : medLocal) || state.bonus.finished;
+  wait.textContent = isAuto ? `${who} responde no celular.` : 'O mediador julga no celular dele.';
   const box = document.getElementById('bonus-clues');
   box.innerHTML = '';
   state.bonus.cluesDrawn.forEach((txt, i) => {
     const item = document.createElement('div');
     item.className = 'clue-item' + (i === count - 1 ? ' clue-item--latest' : '');
-    item.innerHTML = `<span class="clue-badge">${i + 1}</span><span></span>`;
-    item.querySelector('span:last-child').textContent = txt;
+    const badge = document.createElement('span');
+    badge.className = 'clue-badge';
+    badge.textContent = String(i + 1);
+    const t = document.createElement('span');
+    t.textContent = txt;
+    item.append(badge, t);
     box.appendChild(item);
   });
+  if (typeof pushViews === 'function') pushViews();
 }
-
 document.getElementById('btn-bonus-draw').addEventListener('click', drawNextBonusClue);
 
 function finishBonus(hit) {
@@ -603,7 +650,6 @@ function finishBonus(hit) {
   const reward = BONUS_REWARDS[cluesDrawn.length - 1] || 2;
   document.getElementById('dialog-bonus').close();
   state.bonus = null;
-
   if (hit) {
     const res = advancePlayerPosition(playerIdx, reward, false);
     setBanner(`${p.name} acertou o bônus "${card.answer}" e avançou +${reward} casas!`, 'ok');
@@ -613,31 +659,33 @@ function finishBonus(hit) {
     setBanner(`${p.name} errou a cartela-bônus ("${card.answer}").`, 'err');
     renderAll();
   }
-
   setTimeout(() => nextRound(), 1600);
 }
 
+function bonusGuessAuto(raw) {
+  if (!state.bonus || state.bonus.finished || state.mode !== 'auto' || !normalizeText(raw)) return false;
+  finishBonus(isCorrect(state.bonus.card, raw));
+  return true;
+}
 document.getElementById('btn-bonus-submit').addEventListener('click', () => {
-  if (!state.bonus) return;
-  const guess = normalizeText(document.getElementById('bonus-input').value);
-  if (!guess) return;
-  const accepted = [state.bonus.card.answer, ...(state.bonus.card.aliases || [])].map(normalizeText);
-  finishBonus(accepted.includes(guess));
+  bonusGuessAuto(document.getElementById('bonus-input').value);
 });
-
 document.getElementById('btn-bonus-peek').addEventListener('click', () => {
   const el = document.getElementById('bonus-secret-line');
   el.hidden = !el.hidden;
+  el.textContent = el.hidden || !state.bonus ? '' : `Resposta: ${state.bonus.card.answer}`;
 });
 document.getElementById('btn-bonus-hit').addEventListener('click', () => finishBonus(true));
 document.getElementById('btn-bonus-miss').addEventListener('click', () => finishBonus(false));
 
 // Victory
 function showVictory(winner) {
+  state.winner = { name: winner.name, pos: winner.pos, round: state.roundNumber };
   document.getElementById('victory-winner').textContent = `${winner.name} venceu!`;
   document.getElementById('victory-summary').textContent =
     `Chegou à casa ${winner.pos} em ${state.roundNumber} rodadas.`;
   document.getElementById('dialog-victory').showModal();
+  if (typeof pushViews === 'function') pushViews();
 }
 
 document.getElementById('btn-play-again').addEventListener('click', () => {
@@ -769,23 +817,32 @@ function renderRoundPanel() {
 
   // Mediator panel
   const isHuman = state.mode === 'human';
-  elMediatorPanel.hidden = !isHuman;
+  const medRemote = mediatorRemote();
+  const remoteTurn = isRemote(state.turnIndex);
+  const ctx = judgeContext();
+  elMediatorPanel.hidden = !isHuman || medRemote;
   elGuessForm.hidden = isHuman;
   elHumanExtra.hidden = !isHuman;
-
-  if (isHuman) {
+  elGuessRow.hidden = remoteTurn;
+  elBtnPassTurn.hidden = remoteTurn;
+  const notes = [];
+  if (remoteTurn && !state.roundEnded && activePlayer) notes.push(`${activePlayer.name} joga no celular.`);
+  if (medRemote) notes.push(`${state.players[state.mediatorIndex].name} vê a resposta e julga no celular.`);
+  elRemoteWait.hidden = !notes.length;
+  elRemoteWait.textContent = notes.join(' ');
+  if (isHuman && !medRemote) {
     elMediatorLabel.textContent = `Mediador: ${state.players[state.mediatorIndex].name}`;
     elSecretAnswer.textContent = card.answer;
-    const canJudge = !state.roundEnded && state.revealedClues.size > 0;
-    elJudgeQ.textContent = activePlayer ? `Palpite de ${activePlayer.name}` : 'Palpite do jogador';
+    const who = ctx.who ? ctx.who.name : 'o jogador';
+    elJudgeQ.textContent = ctx.kind === 'blue' ? `Ficha Azul de ${who}` : ctx.kind === 'bonus' ? `Bônus de ${who}` : `Palpite de ${who}`;
     elJudgeHint.textContent = state.roundEnded
       ? 'Rodada encerrada.'
-      : canJudge
-        ? `Confira com a resposta secreta e marque: ${activePlayer ? activePlayer.name : 'o jogador'} acertou ou errou?`
+      : ctx.can
+        ? `Confira com a resposta secreta e marque: ${who} acertou ou errou?`
         : 'Abra pelo menos uma dica antes de julgar um palpite.';
-    elBtnMedCorrect.disabled = !canJudge;
-    elBtnMedWrong.disabled = !canJudge;
-  } else if (activePlayer) {
+    elBtnMedCorrect.disabled = !ctx.can;
+    elBtnMedWrong.disabled = !ctx.can;
+  } else if (!isHuman && activePlayer) {
     elGuessLabel.textContent = `Palpite de ${activePlayer.name}`;
   }
 
@@ -803,7 +860,7 @@ function renderRoundPanel() {
       btn.disabled = true;
       btn.setAttribute('aria-label', `Dica ${n} já usada`);
     } else {
-      btn.disabled = state.roundEnded || (state.mode === 'auto' && state.hasPickedClueThisTurn);
+      btn.disabled = state.roundEnded || remoteTurn || state.blueReq != null || (state.mode === 'auto' && state.hasPickedClueThisTurn);
       btn.addEventListener('click', () => onCluePick(n));
     }
 
@@ -842,6 +899,7 @@ function renderAll() {
   renderScoreboard();
   renderRoundPanel();
   renderMobileTabs();
+  if (typeof pushViews === 'function') pushViews();
 }
 
 // Mobile tab switching
