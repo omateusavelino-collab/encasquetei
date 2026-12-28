@@ -1,4 +1,4 @@
-/* Hallmark · shape: app screen · genre: playful · theme: custom (derived from the physical board, kept by request) · idea: "o tabuleiro em 8 é a mesa: feltro verde, trilha do amarelo ao roxo, e cada celular é uma mão sobre ele" · vibe: "feltro verde, fichas de jogo, trilha arco-íris" · paper dark (green felt) / display grotesk-heavy (League Spartan) / accent warm (orange) · posture: full-palette · palette: orange acts, yellow marks the current thing, magenta marks wrong or used, blue is the Ficha Azul, purple closes the track · hero: the board itself on the table screen, the clue grid on the phone · material: sombra rígida de 6px sob painéis e botões, peça de jogo de mesa (declarada) · signature: tabuleiro em 8 de 131 casas em canvas (2D, 2,5D, 3D) na mesa e um controle de celular que só mostra o que é de cada um · states: setup, devices, pairing, playing, mediator-judge, bonus, blue-chip, round-end, victory, connection-lost · contrast: pass · v5.0.0 */
+/* Hallmark · shape: app screen · genre: playful · theme: custom (derived from the physical board, kept by request) · idea: "o tabuleiro em 8 é a mesa: feltro verde, trilha do amarelo ao roxo, e cada celular é uma mão sobre ele" · vibe: "feltro verde, fichas de jogo, trilha arco-íris" · paper dark (green felt) / display grotesk-heavy (League Spartan) / accent warm (orange) · posture: full-palette · palette: orange acts, yellow marks the current thing, magenta marks wrong or used, blue is the Ficha Azul, purple closes the track · hero: the board itself on the table screen, the clue grid on the phone · material: sombra rígida de 6px sob painéis e botões, peça de jogo de mesa (declarada) · signature: tabuleiro em 8 de 131 casas em canvas (2D, 2,5D, 3D) na mesa e um controle de celular que só mostra o que é de cada um · states: setup, devices, pairing, playing, mediator-judge, bonus, blue-chip, round-end, victory, connection-lost · contrast: pass · v5.1.0 */
 /* Hallmark · pre-emit critique: P5 H4 E4 S5 R4 V5 · weakest: H, a lista de assentos repete a linha de jogador da tela inicial */
 @import url("./tokens.css");
 @import url("./base.css");
@@ -300,3 +300,17 @@ dialog.dialog::backdrop { background: var(--color-backdrop); }
 @media (max-width: 40rem) { .setup-left { grid-template-columns: minmax(0, 1fr); } }
 .setup-left .setup-hero-title { max-width: none; font-size: clamp(2.2rem, 4vw, 3.4rem); }
 .setup-left .lead { margin-top: calc(var(--space-sm) * -1); }
+
+/* pareamento: passos sempre visíveis, o passo 2 do celular fica travado até o passo 1 */
+.step-locked .pair-step-title { color: var(--color-muted); }
+.step-locked:not(.step-open) { opacity: 0.7; }
+.pair-steps > li { background: var(--color-paper-3); border-radius: 12px; padding: var(--space-md); }
+.pair-steps .field textarea { width: 100%; resize: vertical; font-family: var(--font-body); font-size: var(--text-sm); }
+.pair-hint { font-size: var(--text-sm); font-weight: 500; color: var(--color-muted); line-height: 1.4; margin-bottom: var(--space-xs); }
+.pair-hint.mt-sm { margin-bottom: 0; }
+@media (min-width: 60rem) {
+  #dialog-pair { width: min(94vw, 64rem); }
+  #dialog-pair .pair-steps { flex-direction: row; align-items: stretch; gap: var(--space-md); }
+  #dialog-pair .pair-steps > li { flex: 1 1 0; min-width: 0; }
+  #dialog-pair .qr-box canvas { width: min(100%, 15rem); }
+}

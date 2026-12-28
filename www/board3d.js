@@ -519,7 +519,8 @@
         minY = Math.min(minY, syy); maxY = Math.max(maxY, syy);
       });
     });
-    return Math.min((this.w * 0.95) / (maxX - minX), (this.h * 0.95 - this.topPad() * 2) / (maxY - minY));
+    // com o canvas escondido (altura 0) a conta dá negativa; nunca devolve escala menor que 0,5
+    return Math.max(0.5, Math.min((this.w * 0.95) / (maxX - minX), (this.h * 0.95 - this.topPad() * 2) / (maxY - minY)));
   };
 
   Board3D.prototype.sweepScale = function () {
@@ -670,6 +671,7 @@
   /* ---------- desenho ---------- */
 
   Board3D.prototype.draw = function () {
+    if (this.w < 50 || this.h < 50) return; // escondido: nada para desenhar
     var ctx = this.ctx, th = this.th, self = this;
     this.m = this.matrix(this.cam);
     var m = this.m;

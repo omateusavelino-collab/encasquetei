@@ -40,6 +40,33 @@
     if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(texto).catch(function () { area.select(); }); }
     else { area.focus(); area.select(); }
   }
+  // Colar da área de transferência; onde o navegador nega a leitura, o campo fica focado para colar à mão
+  async function cola(area, aoColar, painel) {
+    try {
+      var t = await navigator.clipboard.readText();
+      if (!t || !t.trim()) { aviso(painel, 'A área de transferência está vazia. Copie o código antes.', 'warn'); return; }
+      area.value = t.trim();
+      if (aoColar) aoColar(area.value);
+    } catch (e) {
+      area.focus();
+      aviso(painel, 'Toque e segure dentro do campo e escolha Colar.', 'warn');
+    }
+  }
+  function compartilha(texto, titulo) {
+    if (navigator.share) navigator.share({ title: titulo, text: texto }).catch(function () { /* cancelado */ });
+  }
+  // cola direto no campo: se já parece um código inteiro, segue sem exigir o botão
+  function aoColarNoCampo(area, aoColar) {
+    area.addEventListener('paste', function () {
+      setTimeout(function () { var v = area.value.trim(); if (v.length >= 40) aoColar(v); }, 0);
+    });
+  }
+  function travaPasso2(aberto) {
+    $('join-step2').classList.toggle('step-open', aberto);
+    $('join-step2').setAttribute('aria-disabled', String(!aberto));
+    $('join-step2-body').hidden = !aberto;
+    $('join-step2-hint').hidden = aberto;
+  }
   function urlDoCodigo(cod) {
     return /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#j=' + cod : cod;
   }
@@ -155,6 +182,7 @@
     $('pair-offer').value = ''; $('pair-answer').value = ''; $('pair-offer-state').textContent = 'Preparando o código…';
     aviso($('pair-status'), '');
     $('pair-cam').hidden = !window.LEITOR.disponivel();
+    $('pair-share').hidden = !navigator.share;
     $('pair-video').hidden = true;
     var qr = $('pair-qr'); qr.getContext('2d').clearRect(0, 0, qr.width, qr.height);
     if (!$('dialog-pair').open) $('dialog-pair').showModal();
@@ -181,7 +209,10 @@
     return false;
   }
   $('pair-connect').addEventListener('click', function () { conecta($('pair-answer').value); });
-  $('pair-copy').addEventListener('click', function () { copia($('pair-offer').value, $('pair-offer')); });
+  $('pair-copy').addEventListener('click', function () { copia($('pair-offer').value, $('pair-offer')); aviso($('pair-status'), 'Código copiado. Cole no celular, no passo 1 de Entrar como celular.', 'ok'); });
+  $('pair-share').addEventListener('click', function () { compartilha($('pair-offer').value, 'Código da mesa'); });
+  $('pair-paste').addEventListener('click', function () { cola($('pair-answer'), conecta, $('pair-status')); });
+  aoColarNoCampo($('pair-answer'), conecta);
   $('pair-close').addEventListener('click', function () { $('dialog-pair').close(); });
   $('dialog-pair').addEventListener('close', function () { paraCamera(); var id = seatEmPareamento; seatEmPareamento = null; if (id != null && R.mesa.estado(id) === 'pareando') R.mesa.solta(id); renderDevices(); });
   $('pair-cam').addEventListener('click', async function () {
@@ -221,6 +252,7 @@
     elSetup.hidden = true; $('screen-join').hidden = false;
     $('btn-devices').hidden = true; $('btn-community').hidden = true;
     $('join-cam').hidden = !window.LEITOR.disponivel();
+    travaPasso2(false);
     elTopbarStatus.textContent = 'Celular de jogador';
   }
   function saiModoCelular() {
@@ -238,16 +270,20 @@
       var cod = await R.celular.entra(texto);
       if (camJoin) { camJoin.para(); camJoin = null; }
       $('join-video').hidden = true;
-      $('join-step2').hidden = false;
+      travaPasso2(true);
+      $('join-share').hidden = !navigator.share;
       pinta($('join-qr'), cod); $('join-answer').value = cod;
-      aviso($('join-status'), 'Agora mostre este QR para o aparelho da mesa. Ele conecta sozinho.', 'warn');
+      aviso($('join-status'), 'Pronto. Agora leve o código deste celular para a mesa, no passo 2.', 'warn');
       $('join-step2').scrollIntoView({ block: 'nearest' });
     } catch (e) { aviso($('join-status'), e.message, 'err'); }
   }
   $('btn-join-mode').addEventListener('click', entraModoCelular);
   $('join-back').addEventListener('click', saiModoCelular);
   $('join-accept').addEventListener('click', function () { aceita($('join-offer').value); });
-  $('join-copy').addEventListener('click', function () { copia($('join-answer').value, $('join-answer')); });
+  $('join-copy').addEventListener('click', function () { copia($('join-answer').value, $('join-answer')); aviso($('join-status'), 'Código copiado. Cole na mesa, no passo 2 da janela Conectar celular.', 'ok'); });
+  $('join-share').addEventListener('click', function () { compartilha($('join-answer').value, 'Código do celular'); });
+  $('join-paste').addEventListener('click', function () { cola($('join-offer'), aceita, $('join-status')); });
+  aoColarNoCampo($('join-offer'), aceita);
   $('join-cam').addEventListener('click', async function () {
     try {
       $('join-video').hidden = false;
@@ -270,7 +306,7 @@
       var root = $('remote-root'); root.innerHTML = '';
       var c = el('div', 'cell'); c.append(el('h2', null, 'Conexão perdida'), el('p', 'lead', 'Este celular saiu da conversa com a mesa. Confira o Wi-Fi e entre de novo.'));
       var b = el('button', 'btn btn--primary', 'Entrar de novo'); b.type = 'button';
-      b.addEventListener('click', function () { $('screen-remote').hidden = true; $('screen-join').hidden = false; $('join-step2').hidden = true; aviso($('join-status'), ''); });
+      b.addEventListener('click', function () { $('screen-remote').hidden = true; $('screen-join').hidden = false; travaPasso2(false); $('join-offer').value = ''; $('join-answer').value = ''; aviso($('join-status'), ''); });
       c.append(b); root.append(c);
     }
   };
@@ -405,7 +441,6 @@
   if (/^#j=/.test(location.hash)) {
     entraModoCelular();
     $('join-offer').value = location.hash;
-    $('join-fallback').open = true;
     aceita(location.hash);
   }
 })();

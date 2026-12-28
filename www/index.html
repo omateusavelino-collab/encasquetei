@@ -213,26 +213,36 @@
           <p class="lead">Este aparelho vira o controle de um jogador. Ele fala direto com o aparelho da mesa, sem internet.</p>
           <ol class="pair-steps">
             <li>
-              <p class="pair-step-title">1. Leia o QR que está na mesa</p>
+              <p class="pair-step-title">1. Pegue o código da mesa</p>
+              <p class="pair-hint">Leia o QR que aparece na tela da mesa, ou cole aqui o código que a mesa mostra.</p>
               <video id="join-video" class="cam" playsinline muted hidden></video>
               <div class="action-row">
                 <button type="button" class="btn btn--primary" id="join-cam" hidden>Abrir câmera</button>
               </div>
-              <details class="fallback" id="join-fallback">
-                <summary>Sem câmera? Cole o código da mesa</summary>
+              <div class="field mt-sm">
                 <label class="field-label" for="join-offer">Código da mesa</label>
-                <textarea id="join-offer" class="input" rows="3" spellcheck="false" autocomplete="off"></textarea>
-                <div class="action-row"><button type="button" class="btn btn--sm btn--yellow" id="join-accept">Continuar</button></div>
-              </details>
+                <textarea id="join-offer" class="input" rows="3" spellcheck="false" autocomplete="off" placeholder="Cole aqui o código da mesa"></textarea>
+              </div>
+              <div class="action-row">
+                <button type="button" class="btn btn--sm btn--ghost" id="join-paste">Colar</button>
+                <button type="button" class="btn btn--sm btn--yellow" id="join-accept">Continuar</button>
+              </div>
             </li>
-            <li id="join-step2" hidden>
-              <p class="pair-step-title">2. Mostre este QR ao aparelho da mesa</p>
-              <div class="qr-box"><canvas id="join-qr" role="img" aria-label="QR de resposta para a mesa"></canvas></div>
-              <details class="fallback">
-                <summary>Sem câmera na mesa? Copie o código</summary>
-                <textarea id="join-answer" class="input" rows="3" readonly spellcheck="false"></textarea>
-                <div class="action-row"><button type="button" class="btn btn--sm btn--ghost" id="join-copy">Copiar código</button></div>
-              </details>
+            <li id="join-step2" class="step-locked" aria-disabled="true">
+              <p class="pair-step-title">2. Leve o código deste celular para a mesa</p>
+              <p class="pair-hint" id="join-step2-hint">Este passo libera depois que você continuar o passo 1.</p>
+              <div class="step-body" id="join-step2-body" hidden>
+                <div class="qr-box"><canvas id="join-qr" role="img" aria-label="QR de resposta para a mesa"></canvas></div>
+                <div class="field mt-sm">
+                  <label class="field-label" for="join-answer">Código deste celular</label>
+                  <textarea id="join-answer" class="input" rows="3" readonly spellcheck="false"></textarea>
+                </div>
+                <div class="action-row">
+                  <button type="button" class="btn btn--sm btn--yellow" id="join-copy">Copiar código</button>
+                  <button type="button" class="btn btn--sm btn--ghost" id="join-share" hidden>Compartilhar</button>
+                </div>
+                <p class="pair-hint mt-sm">Na mesa, mostre o QR ou cole este código no passo 2 da janela Conectar celular. Quando a mesa aceitar, este celular entra no jogo sozinho.</p>
+              </div>
             </li>
           </ol>
           <p class="status-banner" id="join-status" role="status" hidden></p>
@@ -399,23 +409,29 @@
       <li>
         <p class="pair-step-title">1. No celular, abra o jogo, toque em Entrar como celular e leia este QR</p>
         <div class="qr-box"><canvas id="pair-qr" role="img" aria-label="QR para o celular do jogador"></canvas></div>
-        <p class="brand-sub" id="pair-offer-state">Preparando o código…</p>
-        <details class="fallback">
-          <summary>Sem câmera no celular? Copie o código</summary>
+        <p class="pair-hint" id="pair-offer-state">Preparando o código…</p>
+        <div class="field mt-sm">
+          <label class="field-label" for="pair-offer">Ou copie o código e envie ao celular</label>
           <textarea id="pair-offer" class="input" rows="3" readonly spellcheck="false"></textarea>
-          <div class="action-row"><button type="button" class="btn btn--sm btn--ghost" id="pair-copy">Copiar código</button></div>
-        </details>
+        </div>
+        <div class="action-row">
+          <button type="button" class="btn btn--sm btn--yellow" id="pair-copy">Copiar código</button>
+          <button type="button" class="btn btn--sm btn--ghost" id="pair-share" hidden>Compartilhar</button>
+        </div>
       </li>
       <li>
-        <p class="pair-step-title">2. Leia o QR que aparecer no celular</p>
+        <p class="pair-step-title">2. Traga o código do celular de volta</p>
+        <p class="pair-hint">O celular mostra um QR e um código depois do passo 1. Leia o QR ou cole o código aqui.</p>
         <video id="pair-video" class="cam" playsinline muted hidden></video>
         <div class="action-row"><button type="button" class="btn btn--primary" id="pair-cam" hidden>Abrir câmera</button></div>
-        <details class="fallback">
-          <summary>Sem câmera aqui? Cole o código do celular</summary>
+        <div class="field mt-sm">
           <label class="field-label" for="pair-answer">Código do celular</label>
-          <textarea id="pair-answer" class="input" rows="3" spellcheck="false" autocomplete="off"></textarea>
-          <div class="action-row"><button type="button" class="btn btn--sm btn--yellow" id="pair-connect">Conectar</button></div>
-        </details>
+          <textarea id="pair-answer" class="input" rows="3" spellcheck="false" autocomplete="off" placeholder="Cole aqui o código do celular"></textarea>
+        </div>
+        <div class="action-row">
+          <button type="button" class="btn btn--sm btn--ghost" id="pair-paste">Colar</button>
+          <button type="button" class="btn btn--sm btn--yellow" id="pair-connect">Conectar</button>
+        </div>
       </li>
     </ol>
     <p class="status-banner" id="pair-status" role="status" hidden></p>
