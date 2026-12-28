@@ -215,10 +215,11 @@
             <li>
               <p class="pair-step-title">1. Pegue o código da mesa</p>
               <p class="pair-hint">Leia o QR que aparece na tela da mesa, ou cole aqui o código que a mesa mostra.</p>
-              <video id="join-video" class="cam" playsinline muted hidden></video>
               <div class="action-row">
-                <button type="button" class="btn btn--primary" id="join-cam" hidden>Abrir câmera</button>
+                <button type="button" class="btn btn--primary" id="join-cam" aria-pressed="false">Abrir câmera e ler o QR</button>
               </div>
+              <video id="join-video" class="cam" playsinline muted hidden></video>
+              <p class="status-banner" id="join-cam-status" role="status" hidden></p>
               <div class="field mt-sm">
                 <label class="field-label" for="join-offer">Código da mesa</label>
                 <textarea id="join-offer" class="input" rows="3" spellcheck="false" autocomplete="off" placeholder="Cole aqui o código da mesa"></textarea>
@@ -422,8 +423,9 @@
       <li>
         <p class="pair-step-title">2. Traga o código do celular de volta</p>
         <p class="pair-hint">O celular mostra um QR e um código depois do passo 1. Leia o QR ou cole o código aqui.</p>
+        <div class="action-row"><button type="button" class="btn btn--primary" id="pair-cam" aria-pressed="false">Abrir câmera e ler o QR</button></div>
         <video id="pair-video" class="cam" playsinline muted hidden></video>
-        <div class="action-row"><button type="button" class="btn btn--primary" id="pair-cam" hidden>Abrir câmera</button></div>
+        <p class="status-banner" id="pair-cam-status" role="status" hidden></p>
         <div class="field mt-sm">
           <label class="field-label" for="pair-answer">Código do celular</label>
           <textarea id="pair-answer" class="input" rows="3" spellcheck="false" autocomplete="off" placeholder="Cole aqui o código do celular"></textarea>

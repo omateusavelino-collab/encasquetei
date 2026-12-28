@@ -155,8 +155,43 @@
     }
   }
 
+  /* ---------- câmera: um controlador para a mesa e outro para o celular ---------- */
+  // tipo: 0 = código da mesa (oferta), 1 = código do celular (resposta). Ler o QR do tipo errado não fecha a câmera.
+  function leitorDe(o) {
+    var cam = null, abrindo = false, rotuloAbrir = o.botao.textContent;
+    function rotulo() { o.botao.textContent = cam ? 'Fechar câmera' : rotuloAbrir; o.botao.setAttribute('aria-pressed', String(!!cam)); }
+    function fecha() {
+      if (cam) { cam.para(); cam = null; }
+      o.video.hidden = true; rotulo();
+    }
+    async function abre(automatico) {
+      if (cam || abrindo) return;
+      var m = window.LEITOR.motivo();
+      if (m) { aviso(o.painel, m, 'warn'); return; }
+      abrindo = true; o.video.hidden = false;
+      aviso(o.painel, 'Abrindo a câmera…', 'warn');
+      var lido = false;
+      try {
+        var c = await window.LEITOR.camera(o.video, function (t) {
+          try { R.leCodigo(t, o.tipo); } catch (e) { aviso(o.painel, e.message + '. Continue apontando para o QR certo.', 'warn'); return false; }
+          lido = true; cam = null; o.video.hidden = true; rotulo();
+          aviso(o.painel, 'QR lido.', 'ok');
+          o.aoLer(t);
+          return true;
+        });
+        if (!lido) { cam = c; aviso(o.painel, o.dica, 'warn'); }
+      } catch (e) {
+        cam = null; o.video.hidden = true;
+        aviso(o.painel, window.LEITOR.erro(e), automatico ? 'warn' : 'err');
+      }
+      abrindo = false; rotulo();
+    }
+    o.botao.addEventListener('click', function () { if (cam) { fecha(); aviso(o.painel, ''); } else abre(false); });
+    return { abre: abre, fecha: fecha, ativo: function () { return !!cam; } };
+  }
+
   /* ---------- lista de celulares e pareamento (mesa) ---------- */
-  var seatEmPareamento = null, camAtiva = null;
+  var seatEmPareamento = null;
   var ROT = { fora: 'Neste aparelho', pareando: 'Conectando', ligada: 'Celular conectado', caiu: 'Caiu, joga neste aparelho' };
 
   function renderDevices() {
@@ -174,18 +209,18 @@
   }
   function abreDevices() { renderDevices(); $('dialog-devices').showModal(); }
 
-  function paraCamera() { if (camAtiva) { camAtiva.para(); camAtiva = null; } }
+  function paraCamera() { leitorMesa.fecha(); }
 
   async function abrePar(a) {
     seatEmPareamento = a.id;
     $('pair-title').textContent = 'Conectar o celular de ' + a.nome;
     $('pair-offer').value = ''; $('pair-answer').value = ''; $('pair-offer-state').textContent = 'Preparando o código…';
     aviso($('pair-status'), '');
-    $('pair-cam').hidden = !window.LEITOR.disponivel();
     $('pair-share').hidden = !navigator.share;
     $('pair-video').hidden = true;
     var qr = $('pair-qr'); qr.getContext('2d').clearRect(0, 0, qr.width, qr.height);
     if (!$('dialog-pair').open) $('dialog-pair').showModal();
+    leitorMesa.abre(true);
     try {
       var cod = await R.mesa.pareia(a.id), alvo = urlDoCodigo(cod);
       if (seatEmPareamento !== a.id) return;
@@ -215,12 +250,8 @@
   aoColarNoCampo($('pair-answer'), conecta);
   $('pair-close').addEventListener('click', function () { $('dialog-pair').close(); });
   $('dialog-pair').addEventListener('close', function () { paraCamera(); var id = seatEmPareamento; seatEmPareamento = null; if (id != null && R.mesa.estado(id) === 'pareando') R.mesa.solta(id); renderDevices(); });
-  $('pair-cam').addEventListener('click', async function () {
-    try {
-      $('pair-video').hidden = false;
-      camAtiva = await window.LEITOR.camera($('pair-video'), function (t) { conecta(t); return true; });
-    } catch (e) { $('pair-video').hidden = true; aviso($('pair-status'), 'Não deu para abrir a câmera. Cole o código do celular.', 'err'); }
-  });
+  var leitorMesa = leitorDe({ video: $('pair-video'), botao: $('pair-cam'), painel: $('pair-cam-status'), tipo: 1,
+    dica: 'Câmera aberta. Aponte para o QR que aparece no celular.', aoLer: conecta });
   $('btn-devices').addEventListener('click', abreDevices);
   $('btn-open-devices').addEventListener('click', abreDevices);
 
@@ -245,19 +276,18 @@
   });
 
   /* ---------- celular de jogador ---------- */
-  var camJoin = null;
   function entraModoCelular() {
     modoCelular = true;
     if (typeof preview !== 'undefined' && preview) { preview.destroy(); preview = null; }
     elSetup.hidden = true; $('screen-join').hidden = false;
     $('btn-devices').hidden = true; $('btn-community').hidden = true;
-    $('join-cam').hidden = !window.LEITOR.disponivel();
     travaPasso2(false);
     elTopbarStatus.textContent = 'Celular de jogador';
+    if (!/^#j=/.test(location.hash)) leitorCel.abre(true);
   }
   function saiModoCelular() {
     modoCelular = false;
-    if (camJoin) { camJoin.para(); camJoin = null; }
+    leitorCel.fecha();
     R.celular.sai();
     $('screen-join').hidden = true; $('screen-remote').hidden = true; elSetup.hidden = false;
     $('btn-devices').hidden = false; $('btn-community').hidden = false;
@@ -268,8 +298,7 @@
     aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
     try {
       var cod = await R.celular.entra(texto);
-      if (camJoin) { camJoin.para(); camJoin = null; }
-      $('join-video').hidden = true;
+      leitorCel.fecha();
       travaPasso2(true);
       $('join-share').hidden = !navigator.share;
       pinta($('join-qr'), cod); $('join-answer').value = cod;
@@ -284,12 +313,8 @@
   $('join-share').addEventListener('click', function () { compartilha($('join-answer').value, 'Código do celular'); });
   $('join-paste').addEventListener('click', function () { cola($('join-offer'), aceita, $('join-status')); });
   aoColarNoCampo($('join-offer'), aceita);
-  $('join-cam').addEventListener('click', async function () {
-    try {
-      $('join-video').hidden = false;
-      camJoin = await window.LEITOR.camera($('join-video'), function (t) { aceita(t); return true; });
-    } catch (e) { $('join-video').hidden = true; aviso($('join-status'), 'Não deu para abrir a câmera. Cole o código da mesa.', 'err'); }
-  });
+  var leitorCel = leitorDe({ video: $('join-video'), botao: $('join-cam'), painel: $('join-cam-status'), tipo: 0,
+    dica: 'Câmera aberta. Aponte para o QR que aparece na tela da mesa.', aoLer: aceita });
 
   var ultima = null;
   R.celular.aoVisao = function (v) {
