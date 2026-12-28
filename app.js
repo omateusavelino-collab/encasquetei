@@ -1,0 +1,936 @@
+const CATEGORIES = window.PERFIL8_CATEGORIES;
+const BASE_DECK = window.PERFIL8_BASE_DECK;
+
+const TOTAL_CELLS = 130;
+const BONUS_CELLS = new Set([8, 16, 24, 33, 42, 51, 60, 69, 78, 87, 96, 105, 114, 122]);
+const BLUE_CELLS = new Set([12, 28, 46, 64, 82, 100, 118]);
+const PAWN_COLORS = [
+  'var(--color-pawn-1)',
+  'var(--color-pawn-2)',
+  'var(--color-pawn-3)',
+  'var(--color-pawn-4)',
+  'var(--color-pawn-5)',
+  'var(--color-pawn-6)'
+];
+const BONUS_REWARDS = [10, 8, 6, 4, 2];
+const COMMUNITY_KEY = 'perfil8_community_cards_v1';
+
+const state = {
+  mode: 'auto', // 'auto' | 'human'
+  playerCount: 3,
+  players: [],
+  deck: [],
+  deckIndex: 0,
+  roundNumber: 1,
+  mediatorIndex: 0,
+  turnIndex: 0,
+  revealedClues: new Map(), // num (1..20) -> { text, special }
+  eliminated: new Set(),
+  hasPickedClueThisTurn: false,
+  bluePool: 5,
+  secretVisible: false,
+  roundEnded: false,
+  bonus: null,
+  mobileTab: 'round'
+};
+
+// Elements
+const elSetup = document.getElementById('screen-setup');
+const elGame = document.getElementById('screen-game');
+const elSetupPlayers = document.getElementById('setup-players');
+const elTopbarStatus = document.getElementById('topbar-status');
+const elBtnNewGame = document.getElementById('btn-new-game');
+const elBoardCanvas = document.getElementById('board-canvas');
+const elPreviewCanvas = document.getElementById('preview-canvas');
+const PAWN_LIGHT_TEXT = [false, true, false, false, false, false];
+let board = null;
+let preview = null;
+const elScoreboard = document.getElementById('scoreboard');
+const elRoundHeading = document.getElementById('round-heading');
+const elDeckCounter = document.getElementById('deck-counter');
+const elCatStrip = document.getElementById('cat-strip');
+const elStatUsed = document.getElementById('stat-used');
+const elStatReward = document.getElementById('stat-reward');
+const elStatBlue = document.getElementById('stat-blue');
+const elTurnBanner = document.getElementById('turn-banner');
+const elMediatorPanel = document.getElementById('mediator-panel');
+const elMediatorLabel = document.getElementById('mediator-label');
+const elBtnToggleSecret = document.getElementById('btn-toggle-secret');
+const elJudgeQ = document.getElementById('judge-q');
+const elJudgeHint = document.getElementById('judge-hint');
+const elBtnMedCorrect = document.getElementById('btn-med-correct');
+const elBtnMedWrong = document.getElementById('btn-med-wrong');
+const elSecretBox = document.getElementById('secret-box');
+const elSecretAnswer = document.getElementById('secret-answer-text');
+const elClueGrid = document.getElementById('clue-grid');
+const elGuessForm = document.getElementById('guess-form');
+const elGuessInput = document.getElementById('guess-input');
+const elGuessLabel = document.getElementById('guess-label');
+const elBtnSubmitGuess = document.getElementById('btn-submit-guess');
+const elBtnPassTurn = document.getElementById('btn-pass-turn');
+const elBtnBlueChip = document.getElementById('btn-blue-chip');
+const elHumanExtra = document.getElementById('human-extra-actions');
+const elBtnBlueChipHuman = document.getElementById('btn-blue-chip-human');
+const elClueFeed = document.getElementById('clue-feed');
+const elMobileTabs = document.getElementById('mobile-tabs');
+const elPanelBoard = document.getElementById('panel-board');
+const elPanelRound = document.getElementById('panel-round');
+
+// Utilities
+function normalizeText(str) {
+  return String(str || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function shuffle(arr) {
+  const copy = [...arr];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function loadCommunityCards() {
+  try {
+    const raw = localStorage.getItem(COMMUNITY_KEY);
+    return raw ? JSON.parse(raw) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCommunityCards(cards) {
+  try {
+    localStorage.setItem(COMMUNITY_KEY, JSON.stringify(cards));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function buildDeck() {
+  const combined = [...BASE_DECK, ...loadCommunityCards()];
+  return shuffle(combined);
+}
+
+function currentCard() {
+  return state.deck[state.deckIndex % state.deck.length];
+}
+
+function isSpecialClue(text) {
+  const norm = normalizeText(text);
+  if (norm.includes('perca a vez') || norm.includes('perca sua vez')) return { type: 'skip' };
+  const adv = norm.match(/avance (\d+)/);
+  if (adv) return { type: 'move', delta: Number(adv[1]) };
+  const back = norm.match(/volte (\d+)/);
+  if (back) return { type: 'move', delta: -Number(back[1]) };
+  return null;
+}
+
+function setBanner(msg, tone = 'neutral') {
+  elTurnBanner.textContent = msg;
+  elTurnBanner.className = 'status-banner mt-md';
+  if (tone === 'ok') elTurnBanner.classList.add('status-banner--ok');
+  if (tone === 'warn') elTurnBanner.classList.add('status-banner--warn');
+  if (tone === 'err') elTurnBanner.classList.add('status-banner--err');
+}
+
+// Peão: quadrado com o número do jogador, na mesma cor usada no tabuleiro
+function styleDot(dot, idx) {
+  dot.style.background = PAWN_COLORS[idx % PAWN_COLORS.length];
+  dot.style.color = PAWN_LIGHT_TEXT[idx % PAWN_LIGHT_TEXT.length] ? 'var(--color-ink)' : 'var(--color-on-accent)';
+  dot.textContent = String((idx % 6) + 1);
+}
+
+// Setup Screen
+function renderSetupPlayers() {
+  elSetupPlayers.innerHTML = '';
+  for (let i = 0; i < state.playerCount; i++) {
+    const row = document.createElement('div');
+    row.className = 'player-row';
+
+    const dot = document.createElement('span');
+    dot.className = 'pawn-dot';
+    styleDot(dot, i);
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'input';
+    input.value = `Jogador ${i + 1}`;
+    input.setAttribute('aria-label', `Nome do jogador ${i + 1}`);
+    input.dataset.playerInput = String(i);
+
+    row.append(dot, input);
+    elSetupPlayers.appendChild(row);
+  }
+}
+
+document.querySelectorAll('[data-mode]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.mode = btn.dataset.mode;
+    document.querySelectorAll('[data-mode]').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b === btn))
+    );
+    document.getElementById('mode-desc').textContent =
+      state.mode === 'auto'
+        ? 'Todos os jogadores dão palpites na tela; o sistema lê as dicas e valida as respostas.'
+        : 'Um jogador por rodada é o Mediador, vê a resposta secreta na cortina e julga os palpites da mesa.';
+  });
+});
+
+document.querySelectorAll('[data-count]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    state.playerCount = Number(btn.dataset.count);
+    document.querySelectorAll('[data-count]').forEach((b) =>
+      b.setAttribute('aria-pressed', String(b === btn))
+    );
+    renderSetupPlayers();
+    syncPreview();
+  });
+});
+
+// Start Game
+document.getElementById('btn-start-game').addEventListener('click', () => {
+  const inputs = [...elSetupPlayers.querySelectorAll('input')];
+  state.players = inputs.map((inp, idx) => ({
+    id: idx,
+    name: inp.value.trim() || `Jogador ${idx + 1}`,
+    color: PAWN_COLORS[idx],
+    colorIdx: idx,
+    pos: 0,
+    blueChips: 1
+  }));
+  state.bluePool = Math.max(0, 5 - state.players.length);
+  // Official rule: 5 blue chips total on table; if >5 players, 5 available in pool
+  if (state.players.length > 5) {
+    state.players.forEach((p, i) => {
+      p.blueChips = i < 5 ? 1 : 0;
+    });
+    state.bluePool = 0;
+  }
+
+  state.deck = buildDeck();
+  state.deckIndex = 0;
+  state.roundNumber = 1;
+  state.mediatorIndex = 0;
+
+  elSetup.hidden = true;
+  elGame.hidden = false;
+  elBtnNewGame.hidden = false;
+  elMobileTabs.hidden = false;
+  if (preview) { preview.destroy(); preview = null; }
+  if (board) board.destroy();
+  board = createBoard(elBoardCanvas, false);
+  wireBoardControls();
+
+  startRound();
+});
+
+elBtnNewGame.addEventListener('click', () => {
+  elGame.hidden = true;
+  elSetup.hidden = false;
+  elBtnNewGame.hidden = true;
+  elMobileTabs.hidden = true;
+  if (board) { board.destroy(); board = null; }
+  syncPreview();
+  elTopbarStatus.textContent = 'Mesa digital pronta para jogar';
+});
+
+function nextEligibleGuesser(fromIndex) {
+  const n = state.players.length;
+  for (let step = 1; step <= n; step++) {
+    const idx = (fromIndex + step) % n;
+    if (state.mode === 'human' && idx === state.mediatorIndex) continue;
+    if (!state.eliminated.has(idx)) return idx;
+  }
+  return -1;
+}
+
+function startRound() {
+  state.revealedClues.clear();
+  state.eliminated.clear();
+  state.hasPickedClueThisTurn = false;
+  state.secretVisible = false;
+  state.roundEnded = false;
+
+  if (state.mode === 'human') {
+    state.turnIndex = (state.mediatorIndex + 1) % state.players.length;
+  } else {
+    state.turnIndex = (state.roundNumber - 1) % state.players.length;
+  }
+
+  const card = currentCard();
+  elSecretBox.hidden = true;
+  elBtnToggleSecret.textContent = 'Espiar a resposta';
+  elBtnToggleSecret.setAttribute('aria-expanded', 'false');
+  elGuessInput.value = '';
+  setBanner(`${state.players[state.turnIndex].name}, escolha um número de 1 a 20 para abrir a rodada.`);
+  renderAll();
+}
+
+function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false) {
+  const p = state.players[playerIdx];
+  const nextPos = Math.max(0, Math.min(TOTAL_CELLS, p.pos + delta));
+  p.pos = nextPos;
+
+  if (nextPos >= TOTAL_CELLS) {
+    renderBoard();
+    renderScoreboard();
+    showVictory(p);
+    return 'victory';
+  }
+
+  if (fromNormalScoring && BLUE_CELLS.has(nextPos) && state.bluePool > 0) {
+    p.blueChips += 1;
+    state.bluePool -= 1;
+    setBanner(`${p.name} caiu na casa Azul e ganhou +1 Ficha Azul!`, 'ok');
+  }
+
+  if (fromNormalScoring && BONUS_CELLS.has(nextPos)) {
+    openBonusDialog(playerIdx);
+    return 'bonus';
+  }
+
+  return 'ok';
+}
+
+function onCluePick(num) {
+  if (state.roundEnded || state.revealedClues.has(num)) return;
+  if (state.mode === 'auto' && state.hasPickedClueThisTurn) {
+    setBanner(`${state.players[state.turnIndex].name}, dê seu palpite ou passe a vez antes de abrir outra dica.`, 'warn');
+    return;
+  }
+
+  const card = currentCard();
+  const text = card.clues[num - 1] || 'Dica indisponível';
+  const special = isSpecialClue(text);
+
+  state.revealedClues.set(num, { text, special });
+  const activePlayer = state.players[state.turnIndex];
+
+  if (special) {
+    if (special.type === 'skip') {
+      setBanner(`${activePlayer.name} tirou "${text}" e perdeu a vez nesta jogada!`, 'warn');
+      state.hasPickedClueThisTurn = false;
+      passTurnToNext(false);
+    } else if (special.type === 'move') {
+      const res = advancePlayerPosition(state.turnIndex, special.delta, false);
+      setBanner(`${activePlayer.name} tirou "${text}"!`, 'warn');
+      if (res === 'victory') return;
+      state.hasPickedClueThisTurn = true;
+    }
+  } else {
+    state.hasPickedClueThisTurn = true;
+    setBanner(`Dica ${num}: "${text}" — ${activePlayer.name}, dê seu palpite!`);
+  }
+
+  renderAll();
+}
+
+function passTurnToNext(eliminateCurrent, verdict) {
+  if (eliminateCurrent) {
+    state.eliminated.add(state.turnIndex);
+  }
+  state.hasPickedClueThisTurn = false;
+  const next = nextEligibleGuesser(state.turnIndex);
+
+  if (next === -1 || state.revealedClues.size >= 20) {
+    const card = currentCard();
+    state.roundEnded = true;
+    setBanner(`${verdict ? verdict + ' ' : ''}Ninguém acertou! A resposta era "${card.answer}". Iniciando próxima carta...`, 'err');
+    renderAll();
+    setTimeout(() => {
+      nextRound();
+    }, 2200);
+    return;
+  }
+
+  state.turnIndex = next;
+  if (eliminateCurrent) {
+    const next = state.players[state.turnIndex].name;
+    setBanner(`${verdict ? verdict + ' ' : ''}Vez de ${next} escolher um número de 1 a 20.`, verdict ? 'err' : 'neutral');
+  }
+  renderAll();
+}
+
+function handleWinRound(winnerIdx) {
+  const k = state.revealedClues.size;
+  const guesserPoints = Math.max(1, 20 - k);
+  const winner = state.players[winnerIdx];
+  const card = currentCard();
+
+  state.roundEnded = true;
+  let statusMsg = `${winner.name} acertou "${card.answer}" e avançou ${guesserPoints} casas!`;
+
+  if (state.mode === 'human') {
+    const mediator = state.players[state.mediatorIndex];
+    if (k > 0) {
+      const medRes = advancePlayerPosition(state.mediatorIndex, k, false);
+      statusMsg += ` ${mediator.name} (mediador) avançou ${k}.`;
+      if (medRes === 'victory') return;
+    }
+  }
+
+  const res = advancePlayerPosition(winnerIdx, guesserPoints, true);
+  setBanner(statusMsg, 'ok');
+  renderAll();
+
+  if (res === 'ok') {
+    setTimeout(() => {
+      nextRound();
+    }, 2000);
+  }
+}
+
+function nextRound() {
+  state.roundNumber += 1;
+  state.deckIndex += 1;
+  if (state.mode === 'human') {
+    state.mediatorIndex = (state.mediatorIndex + 1) % state.players.length;
+  }
+  startRound();
+}
+
+// Auto Guess Submit
+elGuessForm.addEventListener('submit', (e) => {
+  e.preventDefault();
+  if (state.roundEnded || state.mode !== 'auto') return;
+
+  const guess = normalizeText(elGuessInput.value);
+  if (!guess) {
+    elGuessInput.setAttribute('aria-invalid', 'true');
+    setBanner('Digite um palpite antes de enviar.', 'err');
+    elGuessInput.focus();
+    return;
+  }
+  elGuessInput.removeAttribute('aria-invalid');
+
+  const card = currentCard();
+  const accepted = [card.answer, ...(card.aliases || [])].map(normalizeText);
+
+  if (accepted.includes(guess)) {
+    handleWinRound(state.turnIndex);
+  } else {
+    elGuessInput.value = '';
+    passTurnToNext(true, `${state.players[state.turnIndex].name} errou o palpite e saiu desta rodada.`);
+  }
+});
+
+elBtnPassTurn.addEventListener('click', () => {
+  if (state.roundEnded || state.mode !== 'auto') return;
+  elGuessInput.value = '';
+  setBanner(`${state.players[state.turnIndex].name} passou a vez sem palpitar.`);
+  passTurnToNext(false);
+});
+
+// Human Mediator Controls
+elBtnToggleSecret.addEventListener('click', () => {
+  state.secretVisible = !state.secretVisible;
+  elSecretBox.hidden = !state.secretVisible;
+  elBtnToggleSecret.textContent = state.secretVisible ? 'Esconder a resposta' : 'Espiar a resposta';
+  elBtnToggleSecret.setAttribute('aria-expanded', String(state.secretVisible));
+});
+
+elBtnMedCorrect.addEventListener('click', () => {
+  if (state.roundEnded || state.revealedClues.size === 0) return;
+  handleWinRound(state.turnIndex);
+});
+
+elBtnMedWrong.addEventListener('click', () => {
+  if (state.roundEnded || state.revealedClues.size === 0) return;
+  passTurnToNext(true, `${state.players[state.turnIndex].name} errou e saiu desta rodada.`);
+});
+
+document.getElementById('btn-skip-card').addEventListener('click', () => {
+  if (state.roundEnded) return;
+  const card = currentCard();
+  state.roundEnded = true;
+  setBanner(`Carta pulada. A resposta era "${card.answer}".`, 'warn');
+  renderAll();
+  setTimeout(() => nextRound(), 1600);
+});
+
+// Blue Chip Interrupt
+function openBlueDialog() {
+  const candidates = state.players.filter(
+    (p) => p.blueChips > 0 && !(state.mode === 'human' && p.id === state.mediatorIndex)
+  );
+  if (!candidates.length) {
+    setBanner('Nenhum jogador disponível possui Ficha Azul no momento.', 'warn');
+    return;
+  }
+
+  const sel = document.getElementById('blue-player-select');
+  sel.innerHTML = '';
+  candidates.forEach((p) => {
+    const opt = document.createElement('option');
+    opt.value = String(p.id);
+    opt.textContent = `${p.name} (${p.blueChips} ficha)`;
+    sel.appendChild(opt);
+  });
+
+  const isAuto = state.mode === 'auto';
+  document.getElementById('blue-guess-wrap').hidden = !isAuto;
+  document.getElementById('blue-auto-actions').hidden = !isAuto;
+  document.getElementById('blue-human-actions').hidden = isAuto;
+  document.getElementById('blue-guess-input').value = '';
+  document.getElementById('dialog-blue').showModal();
+}
+
+elBtnBlueChip.addEventListener('click', openBlueDialog);
+elBtnBlueChipHuman.addEventListener('click', openBlueDialog);
+
+function consumeBlueChip(playerId) {
+  const p = state.players[playerId];
+  if (p.blueChips > 0) {
+    p.blueChips -= 1;
+    state.bluePool = Math.min(5, state.bluePool + 1);
+  }
+}
+
+document.getElementById('btn-confirm-blue-auto').addEventListener('click', () => {
+  const pid = Number(document.getElementById('blue-player-select').value);
+  const guess = normalizeText(document.getElementById('blue-guess-input').value);
+  if (!guess) return;
+
+  consumeBlueChip(pid);
+  document.getElementById('dialog-blue').close();
+
+  const card = currentCard();
+  const accepted = [card.answer, ...(card.aliases || [])].map(normalizeText);
+  if (accepted.includes(guess)) {
+    handleWinRound(pid);
+  } else {
+    setBanner(`${state.players[pid].name} gastou a Ficha Azul, mas errou! O turno normal continua.`, 'err');
+    renderAll();
+  }
+});
+
+document.getElementById('btn-blue-human-hit').addEventListener('click', () => {
+  const pid = Number(document.getElementById('blue-player-select').value);
+  consumeBlueChip(pid);
+  document.getElementById('dialog-blue').close();
+  handleWinRound(pid);
+});
+
+document.getElementById('btn-blue-human-miss').addEventListener('click', () => {
+  const pid = Number(document.getElementById('blue-player-select').value);
+  consumeBlueChip(pid);
+  document.getElementById('dialog-blue').close();
+  setBanner(`${state.players[pid].name} usou a Ficha Azul e errou. A ficha voltou para a mesa.`, 'warn');
+  renderAll();
+});
+
+// Bonus Card (?)
+function openBonusDialog(playerIdx) {
+  state.deckIndex += 1;
+  const bonusCard = currentCard();
+  state.bonus = {
+    playerIdx,
+    card: bonusCard,
+    cluesDrawn: [],
+    finished: false
+  };
+
+  const p = state.players[playerIdx];
+  document.getElementById('bonus-intro').textContent =
+    `${p.name} parou em uma casa ?! Peça até 5 dicas e dê apenas 1 palpite único.`;
+  document.getElementById('bonus-cat').textContent = bonusCard.category;
+  document.getElementById('bonus-input').value = '';
+  document.getElementById('bonus-secret-line').hidden = true;
+  document.getElementById('bonus-secret-line').textContent = `Resposta: ${bonusCard.answer}`;
+
+  const isAuto = state.mode === 'auto';
+  document.getElementById('bonus-auto-guess').hidden = !isAuto;
+  document.getElementById('bonus-human-actions').hidden = isAuto;
+
+  drawNextBonusClue();
+  document.getElementById('dialog-bonus').showModal();
+}
+
+function drawNextBonusClue() {
+  if (!state.bonus || state.bonus.finished) return;
+  if (state.bonus.cluesDrawn.length >= 5) return;
+
+  const idx = state.bonus.cluesDrawn.length;
+  const text = state.bonus.card.clues[idx] || 'Dica extra';
+  state.bonus.cluesDrawn.push(text);
+
+  if (normalizeText(text).includes('perca')) {
+    state.bonus.finished = true;
+    setBanner(`Perca a vez na cartela-bônus! Bônus cancelado.`, 'err');
+    renderBonusDialog();
+    setTimeout(() => {
+      document.getElementById('dialog-bonus').close();
+      state.bonus = null;
+      nextRound();
+    }, 1500);
+    return;
+  }
+
+  renderBonusDialog();
+}
+
+function renderBonusDialog() {
+  if (!state.bonus) return;
+  const count = state.bonus.cluesDrawn.length;
+  document.getElementById('bonus-used').textContent = `${count} / 5`;
+  document.getElementById('bonus-prize').textContent = String(BONUS_REWARDS[count - 1] || 2);
+  document.getElementById('btn-bonus-draw').disabled = count >= 5 || state.bonus.finished;
+
+  const box = document.getElementById('bonus-clues');
+  box.innerHTML = '';
+  state.bonus.cluesDrawn.forEach((txt, i) => {
+    const item = document.createElement('div');
+    item.className = 'clue-item' + (i === count - 1 ? ' clue-item--latest' : '');
+    item.innerHTML = `<span class="clue-badge">${i + 1}</span><span></span>`;
+    item.querySelector('span:last-child').textContent = txt;
+    box.appendChild(item);
+  });
+}
+
+document.getElementById('btn-bonus-draw').addEventListener('click', drawNextBonusClue);
+
+function finishBonus(hit) {
+  if (!state.bonus) return;
+  const { playerIdx, cluesDrawn, card } = state.bonus;
+  const p = state.players[playerIdx];
+  const reward = BONUS_REWARDS[cluesDrawn.length - 1] || 2;
+  document.getElementById('dialog-bonus').close();
+  state.bonus = null;
+
+  if (hit) {
+    const res = advancePlayerPosition(playerIdx, reward, false);
+    setBanner(`${p.name} acertou o bônus "${card.answer}" e avançou +${reward} casas!`, 'ok');
+    renderAll();
+    if (res === 'victory') return;
+  } else {
+    setBanner(`${p.name} errou a cartela-bônus ("${card.answer}").`, 'err');
+    renderAll();
+  }
+
+  setTimeout(() => nextRound(), 1600);
+}
+
+document.getElementById('btn-bonus-submit').addEventListener('click', () => {
+  if (!state.bonus) return;
+  const guess = normalizeText(document.getElementById('bonus-input').value);
+  if (!guess) return;
+  const accepted = [state.bonus.card.answer, ...(state.bonus.card.aliases || [])].map(normalizeText);
+  finishBonus(accepted.includes(guess));
+});
+
+document.getElementById('btn-bonus-peek').addEventListener('click', () => {
+  const el = document.getElementById('bonus-secret-line');
+  el.hidden = !el.hidden;
+});
+document.getElementById('btn-bonus-hit').addEventListener('click', () => finishBonus(true));
+document.getElementById('btn-bonus-miss').addEventListener('click', () => finishBonus(false));
+
+// Victory
+function showVictory(winner) {
+  document.getElementById('victory-winner').textContent = `${winner.name} venceu!`;
+  document.getElementById('victory-summary').textContent =
+    `Chegou à casa ${winner.pos} em ${state.roundNumber} rodadas.`;
+  document.getElementById('dialog-victory').showModal();
+}
+
+document.getElementById('btn-play-again').addEventListener('click', () => {
+  document.getElementById('dialog-victory').close();
+  elBtnNewGame.click();
+});
+
+// Renderers
+function createBoard(canvas, autoSpin) {
+  return new window.Board3D(canvas, {
+    bonus: BONUS_CELLS,
+    blue: BLUE_CELLS,
+    total: TOTAL_CELLS,
+    autoSpin,
+    onFollowChange: (on) => {
+      const b = document.getElementById('cam-follow');
+      if (b) b.setAttribute('aria-pressed', String(on));
+    },
+    onViewChange: (name) => {
+      document.querySelectorAll('[data-view]').forEach((btn) =>
+        btn.setAttribute('aria-pressed', String(btn.dataset.view === name))
+      );
+    }
+  });
+}
+
+let boardControlsWired = false;
+function wireBoardControls() {
+  if (boardControlsWired) return;
+  boardControlsWired = true;
+  document.querySelectorAll('[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => board && board.setView(btn.dataset.view));
+  });
+  document.getElementById('cam-left').addEventListener('click', () => board && board.rotate(-45));
+  document.getElementById('cam-right').addEventListener('click', () => board && board.rotate(45));
+  document.getElementById('cam-in').addEventListener('click', () => board && board.zoomBy(1.3));
+  document.getElementById('cam-out').addEventListener('click', () => board && board.zoomBy(1 / 1.3));
+  document.getElementById('cam-fit').addEventListener('click', () => board && board.fit(false));
+  document.getElementById('cam-follow').addEventListener('click', () => board && board.setFollow(true));
+}
+
+// Prévia girando na tela de configuração, com os peões na casa 0
+function syncPreview() {
+  if (!elPreviewCanvas || !elGame.hidden) return;
+  if (!preview) preview = createBoard(elPreviewCanvas, true);
+  const list = [];
+  for (let i = 0; i < state.playerCount; i++) list.push({ id: i, name: `Jogador ${i + 1}`, pos: 0, colorIdx: i });
+  preview.setPlayers(list, 0);
+}
+
+function renderBoard() {
+  if (!board) return;
+  const activePlayer = state.players[state.turnIndex];
+  board.setPlayers(
+    state.players.map((p) => ({ id: p.id, name: p.name, pos: p.pos, colorIdx: p.colorIdx })),
+    activePlayer ? activePlayer.id : null
+  );
+}
+
+function renderScoreboard() {
+  elScoreboard.innerHTML = '';
+  state.players.forEach((p, idx) => {
+    const pill = document.createElement('div');
+    pill.className = 'score-pill';
+    if (idx === state.turnIndex && !state.roundEnded) pill.classList.add('score-pill--turn');
+    if (state.eliminated.has(idx)) pill.classList.add('score-pill--eliminated');
+
+    const meta = document.createElement('div');
+    meta.className = 'score-meta';
+
+    const dot = document.createElement('span');
+    dot.className = 'pawn-dot';
+    styleDot(dot, p.colorIdx);
+
+    const name = document.createElement('span');
+    name.className = 'score-name';
+    const roleTag = state.mode === 'human' && idx === state.mediatorIndex ? ' (Med.)' : '';
+    name.textContent = `${p.name}${roleTag}`;
+
+    meta.append(dot, name);
+
+    const right = document.createElement('div');
+    right.className = 'score-right';
+
+    const blues = document.createElement('span');
+    blues.className = 'blue-badges';
+    for (let b = 0; b < p.blueChips; b++) {
+      const bd = document.createElement('span');
+      bd.className = 'blue-dot';
+      bd.title = 'Ficha Azul';
+      blues.appendChild(bd);
+    }
+
+    const pos = document.createElement('span');
+    pos.className = 'score-pos';
+    pos.textContent = String(p.pos);
+
+    right.append(blues, pos);
+    pill.append(meta, right);
+    elScoreboard.appendChild(pill);
+  });
+}
+
+function renderRoundPanel() {
+  const card = currentCard();
+  elRoundHeading.textContent = `Rodada ${state.roundNumber}`;
+  elDeckCounter.textContent = `${card.community ? 'Carta da comunidade' : 'Carta'} ${(state.deckIndex % state.deck.length) + 1} de ${state.deck.length}`;
+
+  const activePlayer = state.players[state.turnIndex];
+  if (board) board.setCategory(card.category);
+  elTopbarStatus.textContent = activePlayer
+    ? `Rodada ${state.roundNumber}, vez de ${activePlayer.name}`
+    : 'Partida em andamento';
+
+  // Category Yellow Chip
+  elCatStrip.innerHTML = '';
+  CATEGORIES.forEach((cat) => {
+    const slot = document.createElement('div');
+    slot.className = 'cat-slot' + (cat === card.category ? ' cat-slot--active' : '');
+    slot.textContent = cat;
+    elCatStrip.appendChild(slot);
+  });
+
+  // Telemetry
+  const used = state.revealedClues.size;
+  elStatUsed.textContent = String(used);
+  elStatReward.textContent = String(Math.max(1, 20 - used));
+  elStatBlue.textContent = String(state.bluePool);
+
+  // Mediator panel
+  const isHuman = state.mode === 'human';
+  elMediatorPanel.hidden = !isHuman;
+  elGuessForm.hidden = isHuman;
+  elHumanExtra.hidden = !isHuman;
+
+  if (isHuman) {
+    elMediatorLabel.textContent = `Mediador: ${state.players[state.mediatorIndex].name}`;
+    elSecretAnswer.textContent = card.answer;
+    const canJudge = !state.roundEnded && state.revealedClues.size > 0;
+    elJudgeQ.textContent = activePlayer ? `Palpite de ${activePlayer.name}` : 'Palpite do jogador';
+    elJudgeHint.textContent = state.roundEnded
+      ? 'Rodada encerrada.'
+      : canJudge
+        ? `Confira com a resposta secreta e marque: ${activePlayer ? activePlayer.name : 'o jogador'} acertou ou errou?`
+        : 'Abra pelo menos uma dica antes de julgar um palpite.';
+    elBtnMedCorrect.disabled = !canJudge;
+    elBtnMedWrong.disabled = !canJudge;
+  } else if (activePlayer) {
+    elGuessLabel.textContent = `Palpite de ${activePlayer.name}`;
+  }
+
+  // 1-20 Grid
+  elClueGrid.innerHTML = '';
+  for (let n = 1; n <= 20; n++) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'clue-num';
+    btn.textContent = String(n);
+
+    const revealed = state.revealedClues.get(n);
+    if (revealed) {
+      btn.classList.add(revealed.special ? 'clue-num--special' : 'clue-num--used');
+      btn.disabled = true;
+      btn.setAttribute('aria-label', `Dica ${n} já usada`);
+    } else {
+      btn.disabled = state.roundEnded || (state.mode === 'auto' && state.hasPickedClueThisTurn);
+      btn.addEventListener('click', () => onCluePick(n));
+    }
+
+    elClueGrid.appendChild(btn);
+  }
+
+  // Revealed clues feed (newest first)
+  elClueFeed.innerHTML = '';
+  const entries = [...state.revealedClues.entries()].reverse();
+  entries.forEach(([num, info], idx) => {
+    const row = document.createElement('div');
+    row.className = 'clue-item' + (idx === 0 ? ' clue-item--latest' : '');
+    const badge = document.createElement('span');
+    badge.className = 'clue-badge';
+    badge.textContent = String(num);
+    const txt = document.createElement('span');
+    txt.textContent = info.text;
+    row.append(badge, txt);
+    elClueFeed.appendChild(row);
+  });
+}
+
+function renderMobileTabs() {
+  const isMobile = window.matchMedia('(max-width: 60rem)').matches;
+  if (!isMobile || elGame.hidden) {
+    elPanelBoard.classList.remove('tab-hidden-mobile');
+    elPanelRound.classList.remove('tab-hidden-mobile');
+    return;
+  }
+  elPanelRound.classList.toggle('tab-hidden-mobile', state.mobileTab !== 'round');
+  elPanelBoard.classList.toggle('tab-hidden-mobile', state.mobileTab !== 'board');
+}
+
+function renderAll() {
+  renderBoard();
+  renderScoreboard();
+  renderRoundPanel();
+  renderMobileTabs();
+}
+
+// Mobile tab switching
+document.querySelectorAll('.mobile-tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    const target = tab.dataset.tab;
+    if (target === 'rules') {
+      document.getElementById('dialog-rules').showModal();
+      return;
+    }
+    state.mobileTab = target;
+    document.querySelectorAll('.mobile-tab').forEach((t) =>
+      t.setAttribute('aria-selected', String(t === tab))
+    );
+    renderMobileTabs();
+  });
+});
+
+window.addEventListener('resize', renderMobileTabs);
+
+// Dialogs: Rules & Community Cards
+document.getElementById('btn-rules').addEventListener('click', () => {
+  document.getElementById('dialog-rules').showModal();
+});
+
+document.getElementById('btn-community').addEventListener('click', () => {
+  renderCommunityList();
+  document.getElementById('dialog-community').showModal();
+});
+
+document.querySelectorAll('[data-close-dialog]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    document.getElementById(btn.dataset.closeDialog).close();
+  });
+});
+
+function renderCommunityList() {
+  const list = document.getElementById('comm-list');
+  const cards = loadCommunityCards();
+  if (!cards.length) {
+    list.innerHTML = '<p class="brand-sub">Nenhuma carta personalizada salva ainda.</p>';
+    return;
+  }
+  list.innerHTML = `<strong>${cards.length} carta(s) salva(s):</strong>`;
+  cards.forEach((c) => {
+    const p = document.createElement('p');
+    p.className = 'brand-sub mt-sm';
+    p.textContent = `• [${c.category}] ${c.answer} (${c.clues.length} dicas)`;
+    list.appendChild(p);
+  });
+}
+
+document.getElementById('community-form').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const category = document.getElementById('comm-cat').value;
+  const answer = document.getElementById('comm-answer').value.trim();
+  const rawLines = document
+    .getElementById('comm-clues')
+    .value.split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (!answer || !rawLines.length) return;
+  const clues = [];
+  for (let i = 0; i < 20; i++) {
+    clues.push(rawLines[i % rawLines.length]);
+  }
+
+  const cards = loadCommunityCards();
+  cards.push({
+    id: `comm-${Date.now()}`,
+    category,
+    answer,
+    aliases: [answer],
+    community: true,
+    clues
+  });
+  saveCommunityCards(cards);
+  document.getElementById('community-form').reset();
+  renderCommunityList();
+});
+
+// Register PWA Service Worker
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+// Initial render
+renderSetupPlayers();
+syncPreview();
