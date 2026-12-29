@@ -94,7 +94,7 @@
   };
   Sala.prototype._novaConexao = function () {
     var self = this;
-    this.pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' });
+    this.pc = new RTCPeerConnection({ iceServers: [], bundlePolicy: 'max-bundle' }); this.resposta = null;
     this.pc.onconnectionstatechange = function () {
       var s = self.pc && self.pc.connectionState;
       if (s === 'failed' || s === 'closed') self._muda('caiu', 'conexao');
@@ -152,7 +152,14 @@
   };
   /* Mesa: recebe a resposta. O canal abre sozinho. */
   Sala.prototype.conclui = async function (texto) {
-    var o = leCodigo(texto, 1);
+    var o = leCodigo(texto, 1), cod = limpa(texto);
+    if (!this.pc || this.estado === 'caiu') throw new Error('Esta tentativa expirou. Gere um novo QR na mesa.');
+    // a mesma resposta chegando de novo (automático + QR manual) não pode quebrar a conexão
+    if (this.pc.signalingState !== 'have-local-offer') {
+      if (this.resposta === cod) return;
+      throw new Error('Este código é de outra tentativa. Gere um novo QR na mesa e leia de novo no celular.');
+    }
+    this.resposta = cod;
     await this.pc.setRemoteDescription({ type: 'answer', sdp: sinalSdp(o, true) });
   };
   Sala.prototype.espera = function (ms) {
@@ -177,6 +184,34 @@
     if (e !== 'fora') { var s = this; this.es.slice().forEach(function (f) { f('fora', ''); }); }
   };
 
+  /* ---------- conexão rápida (PeerJS): um QR só ---------- */
+  // O servidor público do PeerJS só apresenta os dois aparelhos; os dados do jogo vão direto entre eles.
+  Sala.prototype._ligaPeer = function (conn) {
+    var fake = { readyState: 'connecting', send: function (t) { conn.send(t); }, close: function () { try { conn.close(); } catch (e) { /* ok */ } } };
+    this.conn = conn; this._muda('pareando'); this._liga(fake);
+    var abre = function () { if (fake.readyState === 'open') return; fake.readyState = 'open'; if (fake.onopen) fake.onopen(); };
+    conn.on('open', abre); if (conn.open) setTimeout(abre, 0);
+    conn.on('data', function (d) { if (fake.onmessage) fake.onmessage({ data: typeof d === 'string' ? d : JSON.stringify(d) }); });
+    conn.on('close', function () { fake.readyState = 'closed'; if (fake.onclose) fake.onclose(); });
+    conn.on('error', function () { fake.readyState = 'closed'; if (fake.onclose) fake.onclose(); });
+  };
+  var PEER_OPC = { debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }] } };
+  function rapidaDisponivel() { return typeof window.Peer === 'function' && navigator.onLine !== false; }
+  function aleatorio(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return b64u(a).replace(/[-_]/g, 'x'); }
+  function abrePeer(id) {
+    return new Promise(function (ok, falha) {
+      var p = id ? new window.Peer(id, PEER_OPC) : new window.Peer(PEER_OPC), feito = false;
+      var t = setTimeout(function () { if (!feito) { feito = true; try { p.destroy(); } catch (e) { /* ok */ } falha(new Error('O servidor de conexão não respondeu')); } }, 12000);
+      p.on('open', function () { if (feito) return; feito = true; clearTimeout(t); ok(p); });
+      p.on('error', function (e) { if (feito) return; feito = true; clearTimeout(t); try { p.destroy(); } catch (x) { /* ok */ } falha(new Error('Falha no servidor de conexão (' + (e && e.type || 'erro') + ')')); });
+    });
+  }
+  /* Lê "#p=IDDAMESA.SENHA" de uma URL ou texto lido do QR. */
+  function leRapido(texto) {
+    var m = /[#&?]p=([A-Za-z0-9-]{6,80})\.([A-Za-z0-9]{4,40})/.exec(String(texto || ''));
+    return m ? { id: m[1], n: m[2] } : null;
+  }
+
   /* ---------- lado da mesa ---------- */
   var mesa = {
     salas: {}, aoAcao: function () {}, aoMudar: function () {},
@@ -190,6 +225,36 @@
       return b64u(await s.criar());
     },
     conclui: async function (seat, texto) { await this.salas[seat].conclui(texto); },
+    peer: null, pendentes: {},
+    _peer: async function () {
+      var self = this;
+      if (this.peer && !this.peer.destroyed && this.peer.open) return this.peer;
+      if (this.peer && !this.peer.destroyed && this.peer.disconnected) { try { this.peer.reconnect(); } catch (e) { /* recria */ } }
+      if (this.peer) { try { this.peer.destroy(); } catch (e) { /* ok */ } }
+      var p = await abrePeer('escasquetei-' + aleatorio(9));
+      this.peer = p;
+      p.on('disconnected', function () { if (!p.destroyed) { try { p.reconnect(); } catch (e) { /* ok */ } } });
+      p.on('connection', function (conn) {
+        var n = conn.metadata && conn.metadata.n, seat = self.pendentes[n];
+        if (seat == null) { try { conn.close(); } catch (e) { /* ok */ } return; }
+        delete self.pendentes[n];
+        var s = self.salas[seat]; if (!s) { try { conn.close(); } catch (e) { /* ok */ } return; }
+        s._ligaPeer(conn);
+      });
+      return p;
+    },
+    /* devolve o texto do QR (#p=...) para este assento */
+    pareiaRapido: async function (seat) {
+      this.solta(seat);
+      var p = await this._peer();
+      var s = new Sala(), self = this, n = aleatorio(6); this.salas[seat] = s;
+      s.ouve(function (m) { if (m.k === 'a') self.aoAcao(seat, m); });
+      s.aoEstado(function (e) { self.aoMudar(seat, e); });
+      s._muda('pareando');
+      Object.keys(this.pendentes).forEach(function (k) { if (self.pendentes[k] === seat) delete self.pendentes[k]; });
+      this.pendentes[n] = seat;
+      return p.id + '.' + n;
+    },
     solta: function (seat) { var s = this.salas[seat]; if (s) { s.fecha(); delete this.salas[seat]; this.aoMudar(seat, 'fora'); } },
     envia: function (seat, obj) { var s = this.salas[seat]; return !!s && s.envia(obj); }
   };
@@ -204,10 +269,26 @@
       s.aoEstado(function (e, motivo) { self.aoEstado(e, motivo); });
       return b64u(await s.aceita(texto));
     },
+    peer: null,
+    entraRapido: async function (texto) {
+      var r = leRapido(texto); if (!r) throw new Error('QR da mesa não reconhecido');
+      if (this.sala) this.sala.fecha();
+      if (this.peer) { try { this.peer.destroy(); } catch (e) { /* ok */ } this.peer = null; }
+      var s = new Sala(), self = this; this.sala = s;
+      s.ouve(function (m) { if (m.k === 'v') self.aoVisao(m.v); });
+      s.aoEstado(function (e, motivo) { self.aoEstado(e, motivo); });
+      var p = await abrePeer(null); this.peer = p;
+      var conn = p.connect(r.id, { metadata: { n: r.n }, serialization: 'json', reliable: true });
+      s._ligaPeer(conn);
+      p.on('error', function (e) { if (s.estado !== 'ligada') s._muda('caiu', e && e.type === 'peer-unavailable' ? 'mesa' : 'conexao'); });
+      var ok = await s.espera(20000);
+      if (!ok) throw new Error(s.motivo === 'mesa' ? 'A mesa não está esperando este QR. Gere um novo na mesa.' : 'Não conectou. Confira a internet dos dois aparelhos.');
+      return true;
+    },
     acao: function (a) { return !!this.sala && this.sala.envia(Object.assign({ k: 'a' }, a)); },
     sai: function () { if (this.sala) this.sala.fecha(); this.sala = null; }
   };
 
-  window.REDE = { Sala: Sala, mesa: mesa, celular: celular, leCodigo: leCodigo, limpa: limpa, b64u: b64u,
+  window.REDE = { leRapido: leRapido, rapidaDisponivel: rapidaDisponivel, Sala: Sala, mesa: mesa, celular: celular, leCodigo: leCodigo, limpa: limpa, b64u: b64u,
     suportada: typeof RTCPeerConnection !== 'undefined' };
 })();

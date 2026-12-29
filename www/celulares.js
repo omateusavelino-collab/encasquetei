@@ -85,13 +85,7 @@
   }
   // envia com até 4 tentativas (CORS normal para saber se chegou; no-cors como último recurso)
   async function enviaPonte(topico, cod) {
-    for (var i = 0; i < 4; i++) {
-      try {
-        var r = await fetch(PONTE + topico, { method: 'POST', body: cod, cache: 'no-store' });
-        if (r.ok) return true;
-      } catch (e) { /* tenta de novo */ }
-      await new Promise(function (ok) { setTimeout(ok, 1200); });
-    }
+    try { var r = await fetch(PONTE + topico, { method: 'POST', body: cod, cache: 'no-store' }); if (r.ok) return true; } catch (e) { /* tenta sem CORS */ }
     await fetch(PONTE + topico, { method: 'POST', body: cod, mode: 'no-cors', cache: 'no-store' });
     return true;
   }
@@ -108,8 +102,7 @@
     function recebe(d) {
       if (entregue || !d || d.event !== 'message' || !d.message || vistos[d.id]) return;
       vistos[d.id] = 1; entregue = true; aoChegar(String(d.message));
-      setTimeout(function () { entregue = false; }, 4000); // permite nova tentativa se a primeira falhar
-    }
+          }
     if (typeof EventSource !== 'undefined') {
       try {
         var es = new EventSource(PONTE + topico + '/sse?since=10m');
@@ -236,7 +229,7 @@
       var lido = false;
       try {
         var c = await window.LEITOR.camera(o.video, function (t) {
-          try { R.leCodigo(t, o.tipo); } catch (e) { aviso(o.painel, e.message + '. Continue apontando para o QR certo.', 'warn'); return false; }
+          try { if (!(o.tipo === 0 && R.leRapido(t))) R.leCodigo(t, o.tipo); } catch (e) { aviso(o.painel, e.message + '. Continue apontando para o QR certo.', 'warn'); return false; }
           lido = true; cam = null; o.video.hidden = true; rotulo();
           aviso(o.painel, 'QR lido.', 'ok');
           o.aoLer(t);
@@ -280,37 +273,55 @@
     $('pair-manual-row').hidden = aberto;
     if (aberto && abreCam) leitorMesa.abre(true);
   }
-  $('pair-manual').addEventListener('click', function () { manualMesa(true, true); });
+  $('pair-manual').addEventListener('click', function () { if (assentoAtual) abreParManual(assentoAtual, ''); });
 
-  async function abrePar(a) {
-    seatEmPareamento = a.id;
+  var assentoAtual = null;
+  function urlRapida(t) { return (/^https?:$/.test(location.protocol) ? location.origin + location.pathname : '') + '#p=' + t; }
+  function preparaJanela(a) {
+    seatEmPareamento = a.id; assentoAtual = a;
     $('pair-title').textContent = 'Conectar o celular de ' + a.nome;
     $('pair-offer').value = ''; $('pair-answer').value = ''; $('pair-offer-state').textContent = 'Preparando o código…';
     aviso($('pair-status'), '');
     $('pair-share').hidden = !navigator.share;
     $('pair-video').hidden = true;
-    paraCamera(); manualMesa(false);
+    paraCamera();
     var qr = $('pair-qr'); qr.getContext('2d').clearRect(0, 0, qr.width, qr.height);
-      if (!$('dialog-pair').open) $('dialog-pair').showModal();
+    if (!$('dialog-pair').open) $('dialog-pair').showModal();
+    return qr;
+  }
+  function fechaQuandoLigar(id) {
+    var s = R.mesa.salas[id]; if (!s) return;
+    s.espera(30 * 60000).then(function (ok) {
+      if (!ok || seatEmPareamento !== id) return;
+      aviso($('pair-status'), 'Celular conectado.', 'ok'); paraCamera();
+      setTimeout(function () { if ($('dialog-pair').open) $('dialog-pair').close(); renderDevices(); if (!$('dialog-devices').open) $('dialog-devices').showModal(); }, 700);
+    });
+  }
+  // Caminho principal: um QR só, com internet (PeerJS). Sem internet, cai no pareamento manual de dois códigos.
+  async function abrePar(a) {
+    var qr = preparaJanela(a);
+    manualMesa(false);
+    if (!R.rapidaDisponivel()) { abreParManual(a, 'Sem internet: use o pareamento manual (dois QRs, mesmo Wi-Fi).'); return; }
     try {
-      var cod = await R.mesa.pareia(a.id), topico = novoTopico(), alvo = urlDoCodigo(cod, topico);
-        if (seatEmPareamento !== a.id) return;
-        pinta(qr, alvo); $('pair-offer').value = alvo;
-        $('pair-offer-state').textContent = 'Código pronto. É só o celular ler este QR: ele conecta sozinho.';
-        ouvePonte(topico, function (resp) {
-          if (seatEmPareamento !== a.id) return;
-          $('pair-answer').value = resp;
-          aviso($('pair-status'), 'O celular respondeu. Conectando…', 'warn');
-          conecta(resp);
-        }, function () {
-          if (seatEmPareamento !== a.id) return;
-          $('pair-offer-state').textContent = 'Sem internet para a conexão automática: depois que o celular ler o QR, faça o passo 2.';
-          manualMesa(true, true);
-        });
-        // só oferece o passo manual se nada chegar em 25 s
-        reservaMesa = setTimeout(function () {
-          if (seatEmPareamento === a.id && R.mesa.estado(a.id) !== 'ligada') manualMesa(true, false);
-        }, 25000);
+      var t = await R.mesa.pareiaRapido(a.id), alvo = urlRapida(t);
+      if (seatEmPareamento !== a.id) return;
+      pinta(qr, alvo); $('pair-offer').value = alvo;
+      $('pair-offer-state').textContent = 'Pronto. No celular, toque em Entrar como celular e leia este QR (ou abra pela câmera do celular). Conecta sozinho.';
+      fechaQuandoLigar(a.id);
+    } catch (e) {
+      abreParManual(a, e.message + '. Usando o pareamento manual.');
+    }
+  }
+  async function abreParManual(a, msg) {
+    var qr = preparaJanela(a);
+    manualMesa(true, false);
+    if (msg) aviso($('pair-status'), msg, 'warn');
+    try {
+      var cod = await R.mesa.pareia(a.id), alvo = urlDoCodigo(cod, null);
+      if (seatEmPareamento !== a.id) return;
+      pinta(qr, alvo); $('pair-offer').value = alvo;
+      $('pair-offer-state').textContent = 'Modo manual: o celular lê este QR e depois mostra um QR que você lê no passo 2.';
+      leitorMesa.abre(true);
     } catch (e) {
       $('pair-offer-state').textContent = '';
       aviso($('pair-status'), 'Não deu para gerar o código: ' + e.message, 'err');
@@ -327,11 +338,17 @@
     try {
       await R.mesa.conclui(id, texto);
       aviso($('pair-status'), 'Código aceito. Conectando…', 'warn');
-      var ok = await R.mesa.salas[id].espera(15000);
+      var ok = await R.mesa.salas[id].espera(25000);
         if (ok) { aviso($('pair-status'), 'Celular conectado.', 'ok'); paraCamera(); fechaPonte(); setTimeout(function () { $('dialog-pair').close(); renderDevices(); if (!$('dialog-devices').open) $('dialog-devices').showModal(); }, 700); return true; }
-      aviso($('pair-status'), 'Não conectou. Confira se os dois aparelhos estão na mesma rede Wi-Fi e tente de novo.', 'err');
-    } catch (e) { aviso($('pair-status'), e.message, 'err'); }
+      novoQr('Não conectou. Gerei um QR novo: no celular toque em Voltar, Entrar como celular e leia de novo. Os dois precisam estar no mesmo Wi-Fi.');
+    } catch (e) { novoQr(e.message + ' Gerei um QR novo: leia de novo no celular.'); }
     return false;
+  }
+  // tentativa que falhou não serve mais: troca por um QR novo para não travar o pareamento
+  function novoQr(msg) {
+    var a = assentoAtual;
+    if (!a || seatEmPareamento !== a.id || !$('dialog-pair').open) { aviso($('pair-status'), msg, 'err'); return; }
+    abreParManual(a).then(function () { aviso($('pair-status'), msg, 'err'); });
   }
   $('pair-connect').addEventListener('click', function () { conecta($('pair-answer').value); });
   $('pair-copy').addEventListener('click', function () { copia($('pair-offer').value, $('pair-offer')); aviso($('pair-status'), 'Código copiado. Cole no celular, no passo 1 de Entrar como celular.', 'ok'); });
@@ -373,7 +390,7 @@
     $('btn-devices').hidden = true; $('btn-community').hidden = true;
     travaPasso2(false);
     elTopbarStatus.textContent = 'Celular de jogador';
-    if (!/^#j=/.test(location.hash)) leitorCel.abre(true);
+    if (!/^#[jp]=/.test(location.hash)) leitorCel.abre(true);
   }
   function saiModoCelular() {
     modoCelular = false;
@@ -391,8 +408,15 @@
       $('join-step2').scrollIntoView({ block: 'nearest' });
     }
     async function aceita(texto) {
-      aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
       clearTimeout(reserva);
+      if (R.leRapido(texto)) {
+        leitorCel.fecha(); travaPasso2(false);
+        aviso($('join-status'), 'Conectando à mesa…', 'warn');
+        try { await R.celular.entraRapido(texto); aviso($('join-status'), 'Conectado!', 'ok'); }
+        catch (e) { aviso($('join-status'), e.message + ' Leia o QR da mesa de novo.', 'err'); leitorCel.abre(true); }
+        return;
+      }
+      aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
       var topico = topicoDe(texto);
       try {
         var cod = await R.celular.entra(texto);
@@ -606,7 +630,7 @@
   }
 
   // link direto: a mesa mostra um QR com #j=código, que a câmera comum do celular abre
-  if (/^#j=/.test(location.hash)) {
+  if (/^#[jp]=/.test(location.hash)) {
     entraModoCelular();
     $('join-offer').value = location.hash;
     aceita(location.hash);
