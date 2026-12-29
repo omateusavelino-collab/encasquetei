@@ -67,8 +67,38 @@
     $('join-step2-body').hidden = !aberto;
     $('join-step2-hint').hidden = aberto;
   }
-  function urlDoCodigo(cod) {
-    return /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#j=' + cod : cod;
+  // Ponte automática: com internet, o celular devolve o código dele para a mesa por um canal público (ntfy.sh)
+  // num tópico aleatório criado a cada pareamento. Assim o jogador só lê UM QR. Sem internet, cai no passo 2 manual.
+  var PONTE = 'https://ntfy.sh/';
+  function novoTopico() {
+    var a = new Uint8Array(12);
+    (window.crypto || window.msCrypto).getRandomValues(a);
+    return 'esq-' + R.b64u(a);
+  }
+  function topicoDe(texto) {
+    var m = /[#&?]r=([A-Za-z0-9_-]{8,64})/.exec(String(texto || ''));
+    return m ? m[1] : null;
+  }
+  function urlDoCodigo(cod, topico) {
+    var extra = topico ? '&r=' + topico : '';
+    return /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#j=' + cod + extra : '#j=' + cod + extra;
+  }
+  function enviaPonte(topico, cod) {
+    return fetch(PONTE + topico, { method: 'POST', body: cod, mode: 'no-cors', cache: 'no-store' });
+  }
+  var ouvinte = null;
+  function fechaPonte() { if (ouvinte) { try { ouvinte.close(); } catch (e) { /* já fechado */ } ouvinte = null; } }
+  function ouvePonte(topico, aoChegar, aoFalhar) {
+    fechaPonte();
+    if (typeof EventSource === 'undefined' || !navigator.onLine) { aoFalhar(); return; }
+    var es, abriu = false;
+    try { es = new EventSource(PONTE + topico + '/sse?since=10m'); } catch (e) { aoFalhar(); return; }
+    ouvinte = es;
+    es.onopen = function () { abriu = true; };
+    es.onmessage = function (e) {
+      try { var d = JSON.parse(e.data); if (d && d.event === 'message' && d.message) aoChegar(String(d.message)); } catch (x) { /* ignora */ }
+    };
+    es.onerror = function () { if (!abriu) { fechaPonte(); aoFalhar(); } };
   }
 
   /* ---------- assentos ---------- */
@@ -98,8 +128,11 @@
       feed: Array.from(state.revealedClues.entries()).reverse().map(function (e) { return [e[0], e[1].text]; }),
       banner: state.banner,
       pl: state.players.map(function (q, i) { return { n: q.name, p: q.pos, c: q.colorIdx, b: q.blueChips, e: state.eliminated.has(i) ? 1 : 0, t: i === state.turnIndex ? 1 : 0, m: human && i === state.mediatorIndex ? 1 : 0 }; }),
-      vencedor: state.winner
-    };
+        vencedor: state.winner,
+        ultima: state.lastClue && !state.roundEnded ? [state.lastClue.num, state.lastClue.text, state.lastClue.special ? 1 : 0] : null,
+        tempo: state.deadline != null && !state.roundEnded ? Math.max(0, Math.round((state.deadline - Date.now()) / 1000)) : null,
+        revela: state.reveal ? { t: state.reveal.tone, k: state.reveal.kicker, w: state.reveal.word, d: state.reveal.detail } : null
+      };
     if (isMed) { var c = judgeContext(); v.segredo = card.answer; v.juiz = { pode: c.can, tipo: c.kind, quem: c.who ? c.who.name : '' }; }
     if (bonus) {
       var cnt = bonus.cluesDrawn.length;
@@ -125,7 +158,7 @@
   function remoto(seat, m) {
     if (!m || !PERMITIDOS[m.a] || elGame.hidden || !state.players[seat]) return;
     var human = state.mode === 'human', isMed = human && seat === state.mediatorIndex;
-    var livre = !state.bonus && state.blueReq == null && !state.roundEnded;
+      var livre = !state.bonus && state.blueReq == null && !state.roundEnded && !state.reveal;
     switch (m.a) {
       case 'pick':
         if (livre && seat === state.turnIndex && !isMed && Number.isInteger(m.n) && m.n >= 1 && m.n <= 20 && (human || !state.hasPickedClueThisTurn)) onCluePick(m.n);
@@ -136,8 +169,8 @@
       case 'pass':
         if (livre && !human && seat === state.turnIndex) passAction();
         break;
-      case 'blue':
-        if (isMed) break;
+        case 'blue':
+          if (isMed || state.reveal) break;
         if (human) requestBlue(seat); else blueGuessAuto(seat, texto(m.t));
         break;
       case 'verdict':
@@ -219,26 +252,40 @@
     $('pair-share').hidden = !navigator.share;
     $('pair-video').hidden = true;
     var qr = $('pair-qr'); qr.getContext('2d').clearRect(0, 0, qr.width, qr.height);
-    if (!$('dialog-pair').open) $('dialog-pair').showModal();
-    leitorMesa.abre(true);
+      if (!$('dialog-pair').open) $('dialog-pair').showModal();
     try {
-      var cod = await R.mesa.pareia(a.id), alvo = urlDoCodigo(cod);
-      if (seatEmPareamento !== a.id) return;
-      pinta(qr, alvo); $('pair-offer').value = alvo;
-      $('pair-offer-state').textContent = 'Código pronto. Vale por esta conexão.';
+      var cod = await R.mesa.pareia(a.id), topico = novoTopico(), alvo = urlDoCodigo(cod, topico);
+        if (seatEmPareamento !== a.id) return;
+        pinta(qr, alvo); $('pair-offer').value = alvo;
+        $('pair-offer-state').textContent = 'Código pronto. É só o celular ler este QR: ele conecta sozinho.';
+        ouvePonte(topico, function (resp) {
+          if (seatEmPareamento !== a.id) return;
+          $('pair-answer').value = resp;
+          aviso($('pair-status'), 'O celular respondeu. Conectando…', 'warn');
+          conecta(resp);
+        }, function () {
+          if (seatEmPareamento !== a.id) return;
+          $('pair-offer-state').textContent = 'Sem internet para a conexão automática: depois que o celular ler o QR, faça o passo 2.';
+          leitorMesa.abre(true);
+        });
     } catch (e) {
       $('pair-offer-state').textContent = '';
       aviso($('pair-status'), 'Não deu para gerar o código: ' + e.message, 'err');
     }
   }
-  async function conecta(texto) {
-    var id = seatEmPareamento;
-    if (id == null) return false;
+    var conectando = false;
+    async function conecta(texto) {
+      var id = seatEmPareamento;
+      if (id == null || conectando || R.mesa.estado(id) === 'ligada') return false;
+      conectando = true;
+      try { return await conectaJa(id, texto); } finally { conectando = false; }
+    }
+    async function conectaJa(id, texto) {
     try {
       await R.mesa.conclui(id, texto);
       aviso($('pair-status'), 'Código aceito. Conectando…', 'warn');
       var ok = await R.mesa.salas[id].espera(15000);
-      if (ok) { aviso($('pair-status'), 'Celular conectado.', 'ok'); paraCamera(); setTimeout(function () { $('dialog-pair').close(); renderDevices(); if (!$('dialog-devices').open) $('dialog-devices').showModal(); }, 700); return true; }
+        if (ok) { aviso($('pair-status'), 'Celular conectado.', 'ok'); paraCamera(); fechaPonte(); setTimeout(function () { $('dialog-pair').close(); renderDevices(); if (!$('dialog-devices').open) $('dialog-devices').showModal(); }, 700); return true; }
       aviso($('pair-status'), 'Não conectou. Confira se os dois aparelhos estão na mesma rede Wi-Fi e tente de novo.', 'err');
     } catch (e) { aviso($('pair-status'), e.message, 'err'); }
     return false;
@@ -249,7 +296,7 @@
   $('pair-paste').addEventListener('click', function () { cola($('pair-answer'), conecta, $('pair-status')); });
   aoColarNoCampo($('pair-answer'), conecta);
   $('pair-close').addEventListener('click', function () { $('dialog-pair').close(); });
-  $('dialog-pair').addEventListener('close', function () { paraCamera(); var id = seatEmPareamento; seatEmPareamento = null; if (id != null && R.mesa.estado(id) === 'pareando') R.mesa.solta(id); renderDevices(); });
+    $('dialog-pair').addEventListener('close', function () { paraCamera(); fechaPonte(); var id = seatEmPareamento; seatEmPareamento = null; if (id != null && R.mesa.estado(id) === 'pareando') R.mesa.solta(id); renderDevices(); });
   var leitorMesa = leitorDe({ video: $('pair-video'), botao: $('pair-cam'), painel: $('pair-cam-status'), tipo: 1,
     dica: 'Câmera aberta. Aponte para o QR que aparece no celular.', aoLer: conecta });
   $('btn-devices').addEventListener('click', abreDevices);
@@ -294,18 +341,31 @@
     elTopbarStatus.textContent = 'Mesa digital pronta para jogar';
     syncPreview();
   }
-  async function aceita(texto) {
-    aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
-    try {
-      var cod = await R.celular.entra(texto);
-      leitorCel.fecha();
+    var reserva = 0;
+    function mostraPasso2(msg) {
       travaPasso2(true);
-      $('join-share').hidden = !navigator.share;
-      pinta($('join-qr'), cod); $('join-answer').value = cod;
-      aviso($('join-status'), 'Pronto. Agora leve o código deste celular para a mesa, no passo 2.', 'warn');
+      aviso($('join-status'), msg, 'warn');
       $('join-step2').scrollIntoView({ block: 'nearest' });
-    } catch (e) { aviso($('join-status'), e.message, 'err'); }
-  }
+    }
+    async function aceita(texto) {
+      aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
+      clearTimeout(reserva);
+      var topico = topicoDe(texto);
+      try {
+        var cod = await R.celular.entra(texto);
+        leitorCel.fecha();
+        $('join-share').hidden = !navigator.share;
+        pinta($('join-qr'), cod); $('join-answer').value = cod;
+        if (!topico) { mostraPasso2('Pronto. Agora leve o código deste celular para a mesa, no passo 2.'); return; }
+        travaPasso2(false);
+        aviso($('join-status'), 'Conectando à mesa…', 'warn');
+        enviaPonte(topico, cod).catch(function () { mostraPasso2('Sem internet para conectar sozinho. Mostre o QR abaixo para a mesa.'); });
+        // se em alguns segundos a mesa não mandar nada, libera o caminho manual
+        reserva = setTimeout(function () {
+          if (modoCelular && !$('screen-join').hidden) mostraPasso2('Não conectou sozinho. Mostre o QR abaixo para a mesa (passo 2 da janela Conectar celular).');
+        }, 9000);
+      } catch (e) { aviso($('join-status'), e.message, 'err'); }
+    }
   $('btn-join-mode').addEventListener('click', entraModoCelular);
   $('join-back').addEventListener('click', saiModoCelular);
   $('join-accept').addEventListener('click', function () { aceita($('join-offer').value); });
@@ -336,7 +396,17 @@
     }
   };
 
-  function envia(a) { R.celular.acao(a); }
+    function envia(a) { R.celular.acao(a); }
+    var prazoCel = null, ultimaDica = null, ultimaRevelada = null;
+    function fmtCel(sec) { var x = Math.max(0, Math.ceil(sec)); return Math.floor(x / 60) + ':' + ('0' + (x % 60)).slice(-2); }
+    function tickCel() {
+      var val = $('r-timer-val'); if (!val || prazoCel == null) return;
+      var rest = Math.max(0, (prazoCel - Date.now()) / 1000);
+      val.textContent = fmtCel(rest);
+      var t = $('r-timer'); if (t) t.classList.toggle('turn-timer--low', rest <= 15);
+      var bar = $('r-timer-bar'); if (bar) bar.style.transform = 'scaleX(' + Math.min(1, rest / 90) + ')';
+    }
+    setInterval(tickCel, 250);
 
   function desenhaControle(v) {
     var root = $('remote-root');
@@ -350,7 +420,34 @@
     if (v.ph === 'fora') { var c1 = el('div', 'cell'); c1.append(el('h2', null, 'Fora da partida'), el('p', 'lead', 'A mesa começou com menos jogadores. Este celular não tem assento.')); root.append(c1); return; }
     if (v.ph === 'fim') { var w = el('div', 'victory'); w.append(el('h3', null, v.vencedor.nome + ' venceu!'), el('p', null, 'Chegou à casa ' + v.vencedor.pos + ' em ' + v.vencedor.round + ' rodadas.')); root.append(w); }
 
-    if (v.banner && v.banner.m) root.append(el('p', 'status-banner' + (v.banner.t && v.banner.t !== 'neutral' ? ' status-banner--' + v.banner.t : ''), v.banner.m));
+      if (v.revela) {
+        var rv = el('div', 'r-reveal r-reveal--' + v.revela.t);
+        var novo = ultimaRevelada !== v.revela.w;
+        var rw = el('div', 'reveal-word' + (novo ? ' reveal-pop' : ''), v.revela.w);
+        ultimaRevelada = v.revela.w;
+        if (novo) setTimeout(function () { rv.scrollIntoView({ block: 'center', behavior: 'smooth' }); }, 30);
+        rv.append(el('p', 'reveal-kicker', v.revela.k), rw);
+        if (v.revela.d) rv.append(el('p', 'reveal-detail', v.revela.d));
+        root.append(rv);
+      } else ultimaRevelada = null;
+      if (v.banner && v.banner.m) root.append(el('p', 'status-banner' + (v.banner.t && v.banner.t !== 'neutral' ? ' status-banner--' + v.banner.t : ''), v.banner.m));
+      // dica escolhida em destaque, com o tempo para responder
+      prazoCel = v.tempo != null ? Date.now() + v.tempo * 1000 : null;
+      if (v.ultima && v.ph === 'jogo' && !v.revela) {
+        var sp = el('div', 'spotlight' + (v.ultima[2] ? ' spotlight--special' : '') + (ultimaDica !== v.ultima[0] + '|' + v.rodada ? ' spotlight--pop' : ''));
+        ultimaDica = v.ultima[0] + '|' + v.rodada;
+        var sh = el('div', 'spotlight-head');
+        sh.append(el('span', 'spotlight-num', 'Dica ' + v.ultima[0]));
+        if (prazoCel != null) {
+          var tm = el('div', 'turn-timer'); tm.id = 'r-timer';
+          var tv = el('strong', 'turn-timer-val num', fmtCel(v.tempo)); tv.id = 'r-timer-val';
+          tm.append(el('span', 'turn-timer-label', 'Tempo'), tv); sh.append(tm);
+        }
+        sp.append(sh, el('p', 'spotlight-text', v.ultima[1]));
+        if (prazoCel != null) { var tt = el('div', 'timer-track'), tf = el('span', 'timer-fill'); tf.id = 'r-timer-bar'; tt.append(tf); sp.append(tt); }
+        root.append(sp);
+        tickCel();
+      }
 
     // quem joga agora
     var vez = el('div', 'cell r-turn');
@@ -401,7 +498,7 @@
 
     // grade de dicas e palpite
     if (!v.med && v.ph === 'jogo') {
-      var livre = !v.bonus && !v.azul && !v.fimRod;
+        var livre = !v.bonus && !v.azul && !v.fimRod && !v.revela;
       var podeAbrir = livre && v.minhaVez && (v.modo === 'human' || !v.abriu);
       var g = el('div', 'clue-grid', null); g.setAttribute('role', 'group'); g.setAttribute('aria-label', 'Números das dicas');
       v.grade.forEach(function (st, i) {
@@ -420,19 +517,22 @@
         var ps = el('button', 'btn btn--sm btn--ghost mt-sm', 'Passar sem palpitar'); ps.type = 'button'; ps.addEventListener('click', function () { envia({ a: 'pass' }); });
         f.append(ps); cg.append(f);
       }
-      if (v.minhasAzuis > 0 && !v.bonus && !v.azul && !v.fimRod) {
-        var det = el('details', 'fallback'); det.append(el('summary', null, 'Usar Ficha Azul (' + v.minhasAzuis + ')'));
-        if (v.modo === 'auto') {
-          var fa = el('form', 'guess-row'), ia = el('input', 'input'); ia.id = 'r-blue'; ia.placeholder = 'Palpite antecipado'; ia.autocomplete = 'off'; ia.maxLength = 80;
-          var sa = el('button', 'btn btn--blue', 'Gastar ficha'); sa.type = 'submit';
-          fa.addEventListener('submit', function (e) { e.preventDefault(); if (ia.value.trim()) envia({ a: 'blue', t: ia.value }); });
-          fa.append(ia, sa); det.append(fa);
-        } else {
-          var ub = el('button', 'btn btn--blue mt-sm', 'Usar a ficha e palpitar'); ub.type = 'button'; ub.addEventListener('click', function () { envia({ a: 'blue' }); });
-          det.append(el('p', 'brand-sub', 'Fale o palpite em voz alta. O mediador julga.'), ub);
+        if (v.minhasAzuis > 0 && !v.bonus && !v.azul && !v.fimRod && !v.revela) {
+          var bc2 = el('div', 'blue-card mt-md');
+          var bh = el('h2'); bh.append(el('span', 'chip-icon'), el('span', null, 'Ficha Azul × ' + v.minhasAzuis));
+          bc2.append(bh, el('p', 'brand-sub', 'Palpite a qualquer hora, mesmo fora da sua vez.'));
+          var chipBtn = function (txt, tipo) { var b = el('button', 'btn btn--blue btn--chip'); b.type = tipo; b.append(el('span', 'chip-icon'), el('span', null, txt)); return b; };
+          if (v.modo === 'auto') {
+            var fa = el('form', 'r-stack'), ia = el('input', 'input'); ia.id = 'r-blue'; ia.placeholder = 'Seu palpite com a Ficha Azul'; ia.autocomplete = 'off'; ia.maxLength = 80;
+            var sa = chipBtn('Gastar Ficha Azul', 'submit');
+            fa.addEventListener('submit', function (e) { e.preventDefault(); if (ia.value.trim()) { envia({ a: 'blue', t: ia.value }); ia.value = ''; } });
+            fa.append(ia, sa); bc2.append(fa);
+          } else {
+            var ub = chipBtn('Usar a Ficha Azul e palpitar', 'button'); ub.addEventListener('click', function () { envia({ a: 'blue' }); });
+            bc2.append(ub, el('p', 'brand-sub', 'Fale o palpite em voz alta. O mediador julga.'));
+          }
+          cg.append(bc2);
         }
-        cg.append(det);
-      }
       if (v.azul) cg.append(el('p', 'status-banner status-banner--warn mt-sm', (v.azul.meu ? 'Você usou' : v.azul.quem + ' usou') + ' a Ficha Azul. Aguarde o palpite.'));
       root.append(cg);
     }
@@ -459,7 +559,7 @@
     }
 
     if (idFoco && $(idFoco)) { var e2 = $(idFoco); if (valFoco && e2.value !== undefined) e2.value = valFoco; e2.focus(); }
-    if (aberto) { var d0 = root.querySelector('details'); if (d0) d0.open = true; }
+      if (aberto) { var d0 = root.querySelector('details'); if (d0) d0.open = true; }
   }
 
   // link direto: a mesa mostra um QR com #j=código, que a câmera comum do celular abre

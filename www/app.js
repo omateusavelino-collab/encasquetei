@@ -13,6 +13,8 @@ const PAWN_COLORS = [
   'var(--color-pawn-6)'
 ];
 const BONUS_REWARDS = [10, 8, 6, 4, 2];
+const TURN_SECONDS = 90; // tempo para responder depois de abrir a dica (1:30)
+const REVEAL_SECONDS = 8; // o pop-up da resposta segue sozinho depois disso
 const COMMUNITY_KEY = 'escasquetei_community_cards_v1';
 const LEGACY_COMMUNITY_KEY = 'perfil8_community_cards_v1';
 
@@ -28,6 +30,10 @@ const state = {
   revealedClues: new Map(), // num (1..20) -> { text, special }
   eliminated: new Set(),
   hasPickedClueThisTurn: false,
+  roundClues: [], // as 20 dicas da carta, embaralhadas a cada rodada
+  lastClue: null, // { num, text, special } a dica que acabou de sair
+  deadline: null, // hora (ms) em que acaba o tempo do jogador da vez
+  reveal: null, // pop-up de acerto/erro mostrando a resposta
   bluePool: 5,
   secretVisible: false,
   roundEnded: false,
@@ -78,6 +84,13 @@ const elGuessRow = document.getElementById('guess-row');
 const elRemoteWait = document.getElementById('remote-wait');
 const elBtnBlueChipHuman = document.getElementById('btn-blue-chip-human');
 const elClueFeed = document.getElementById('clue-feed');
+const elSpotlight = document.getElementById('clue-spotlight');
+const elSpotNum = document.getElementById('spot-num');
+const elSpotText = document.getElementById('spot-text');
+const elTimer = document.getElementById('turn-timer');
+const elTimerVal = document.getElementById('turn-timer-val');
+const elTimerBar = document.getElementById('turn-timer-bar');
+const elToast = document.getElementById('toast');
 const elMobileTabs = document.getElementById('mobile-tabs');
 const elPanelBoard = document.getElementById('panel-board');
 const elPanelRound = document.getElementById('panel-round');
@@ -91,6 +104,58 @@ function normalizeText(str) {
     .replace(/[^a-z0-9\s]/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+}
+
+// ---------- conferência de palpites tolerante ----------
+// Aceita pequenos erros de digitação, ignora acentos, artigos e espaços e,
+// para Pessoa e Lugar, aceita só uma parte do nome (ex.: "Frida" ou "Kahlo").
+const STOPWORDS = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'o', 'a', 'os', 'as', 'um', 'uma', 'the', 'ano', 'em', 'no', 'na']);
+const GENERIC_WORDS = new Set(['biblioteca', 'cidade', 'ilha', 'ilhas', 'rio', 'monte', 'serra', 'praia', 'lago', 'parque', 'museu', 'torre', 'ponte', 'palacio', 'igreja', 'catedral', 'estadio', 'sistema', 'cubo', 'santa', 'santo', 'sao', 'dona', 'dom']);
+function sigTokens(str) {
+  return normalizeText(str).split(' ').filter((t) => t && !STOPWORDS.has(t));
+}
+function editDistance(a, b) {
+  const m = a.length, n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  const d = [];
+  for (let i = 0; i <= m; i++) { d.push(new Array(n + 1).fill(0)); d[i][0] = i; }
+  for (let j = 0; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + cost);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+    }
+  }
+  return d[m][n];
+}
+function tolerance(len) {
+  if (len <= 4) return 0;
+  if (len <= 7) return 1;
+  if (len <= 11) return 2;
+  return 3;
+}
+function closeEnough(guess, target) {
+  if (!guess || !target) return false;
+  if (/\d/.test(guess) || /\d/.test(target)) return guess === target; // anos e números: só exato
+  return editDistance(guess, target) <= tolerance(target.length);
+}
+function matchesAnswer(card, raw) {
+  const gTokens = sigTokens(raw);
+  if (!gTokens.length) return false;
+  const gJoined = gTokens.join('');
+  const targets = [card.answer, ...(card.aliases || [])];
+  for (const t of targets) {
+    const tt = sigTokens(t);
+    if (tt.length && closeEnough(gJoined, tt.join(''))) return true;
+  }
+  // parte do nome: cada palavra do palpite tem que bater com uma palavra marcante da resposta
+  if (card.category === 'Pessoa' || card.category === 'Lugar') {
+    const parts = [...new Set(targets.flatMap(sigTokens))].filter((t) => t.length >= 4 && !GENERIC_WORDS.has(t) && !/\d/.test(t));
+    if (parts.length && gTokens.every((g) => parts.some((t) => closeEnough(g, t))) && gTokens.some((g) => g.length >= 4)) return true;
+  }
+  return false;
 }
 
 function shuffle(arr) {
@@ -151,6 +216,92 @@ function setBanner(msg, tone = 'neutral') {
   if (tone === 'warn') elTurnBanner.classList.add('status-banner--warn');
   if (tone === 'err') elTurnBanner.classList.add('status-banner--err');
 }
+
+// Aviso rápido no canto (palpite errado, tempo esgotado)
+let toastTimer = 0;
+function showToast(msg, tone = 'err') {
+  if (!elToast) return;
+  elToast.textContent = msg;
+  elToast.className = 'toast toast--' + tone + ' toast--show';
+  elToast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { elToast.classList.remove('toast--show'); setTimeout(() => { elToast.hidden = true; }, 250); }, 2600);
+}
+
+// ---------- tempo para responder (1:30 depois de abrir a dica) ----------
+let turnTimerId = 0;
+function clearTurnTimer() {
+  clearTimeout(turnTimerId);
+  turnTimerId = 0;
+  state.deadline = null;
+}
+function armTurnTimer(ms = TURN_SECONDS * 1000) {
+  clearTimeout(turnTimerId);
+  state.deadline = Date.now() + ms;
+  turnTimerId = setTimeout(onTurnTimeout, ms);
+}
+function onTurnTimeout() {
+  if (state.roundEnded || state.deadline == null) return;
+  // com bônus, ficha azul ou pop-up abertos, dá mais alguns segundos
+  if (state.bonus || state.blueReq != null || state.reveal) { armTurnTimer(5000); renderAll(); return; }
+  const p = state.players[state.turnIndex];
+  elGuessInput.value = '';
+  showToast(`Tempo esgotado! ${p.name} perdeu a vez.`, 'warn');
+  passTurnToNext(`Tempo esgotado para ${p.name}.`, 'warn');
+}
+function fmtTime(sec) {
+  const s = Math.max(0, Math.ceil(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+}
+function updateTimerUI() {
+  if (!elTimer) return;
+  const on = state.deadline != null && !state.roundEnded && !elGame.hidden;
+  elTimer.hidden = !on;
+  if (!on) return;
+  const rest = Math.max(0, (state.deadline - Date.now()) / 1000);
+  elTimerVal.textContent = fmtTime(rest);
+  elTimerBar.style.transform = `scaleX(${Math.min(1, rest / TURN_SECONDS)})`;
+  elTimer.classList.toggle('turn-timer--low', rest <= 15);
+}
+setInterval(updateTimerUI, 250);
+
+// ---------- pop-up com a palavra da carta (acerto, erro, carta pulada) ----------
+let revealTimer = 0;
+let revealThen = null;
+function showReveal({ tone, kicker, word, detail, then }) {
+  clearTurnTimer();
+  state.reveal = { tone, kicker, word, detail, until: Date.now() + REVEAL_SECONDS * 1000 };
+  revealThen = then || null;
+  const dlg = document.getElementById('dialog-reveal');
+  dlg.className = 'dialog reveal reveal--' + tone;
+  document.getElementById('reveal-kicker').textContent = kicker;
+  document.getElementById('reveal-word').textContent = word;
+  document.getElementById('reveal-detail').textContent = detail || '';
+  const word2 = document.getElementById('reveal-word');
+  word2.classList.remove('reveal-pop'); void word2.offsetWidth; word2.classList.add('reveal-pop');
+  if (!dlg.open) dlg.showModal();
+  clearInterval(revealTimer);
+  const tick = () => {
+    const rest = Math.ceil((state.reveal ? state.reveal.until - Date.now() : 0) / 1000);
+    document.getElementById('reveal-count').textContent = rest > 0 ? `Segue sozinho em ${rest}s` : '';
+    if (rest <= 0) closeReveal();
+  };
+  tick();
+  revealTimer = setInterval(tick, 250);
+  if (typeof pushViews === 'function') pushViews();
+}
+function closeReveal() {
+  if (!state.reveal) return;
+  clearInterval(revealTimer);
+  state.reveal = null;
+  const dlg = document.getElementById('dialog-reveal');
+  if (dlg.open) dlg.close();
+  const fn = revealThen;
+  revealThen = null;
+  if (fn) fn(); else if (typeof pushViews === 'function') pushViews();
+}
+document.getElementById('btn-reveal-next').addEventListener('click', closeReveal);
+document.getElementById('dialog-reveal').addEventListener('cancel', (e) => { e.preventDefault(); closeReveal(); });
 
 // Peão: quadrado com o número do jogador, na mesma cor usada no tabuleiro
 function styleDot(dot, idx) {
@@ -244,6 +395,12 @@ document.getElementById('btn-start-game').addEventListener('click', () => {
 });
 
 elBtnNewGame.addEventListener('click', () => {
+  clearTurnTimer();
+  clearInterval(revealTimer);
+  revealThen = null;
+  state.reveal = null;
+  const rd = document.getElementById('dialog-reveal');
+  if (rd.open) rd.close();
   elGame.hidden = true;
   elSetup.hidden = false;
   elBtnNewGame.hidden = true;
@@ -267,6 +424,9 @@ function startRound() {
   state.revealedClues.clear();
   state.eliminated.clear();
   state.hasPickedClueThisTurn = false;
+  state.roundClues = shuffle(currentCard().clues);
+  state.lastClue = null;
+  clearTurnTimer();
   state.secretVisible = false;
   state.roundEnded = false;
   state.blueReq = null;
@@ -287,7 +447,7 @@ function startRound() {
   renderAll();
 }
 
-function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false) {
+function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false, deferBonus = false) {
   const p = state.players[playerIdx];
   const nextPos = Math.max(0, Math.min(TOTAL_CELLS, p.pos + delta));
   p.pos = nextPos;
@@ -306,7 +466,7 @@ function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false) {
   }
 
   if (fromNormalScoring && BONUS_CELLS.has(nextPos)) {
-    openBonusDialog(playerIdx);
+    if (!deferBonus) openBonusDialog(playerIdx);
     return 'bonus';
   }
 
@@ -314,91 +474,99 @@ function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false) {
 }
 
 function onCluePick(num) {
-  if (state.roundEnded || state.revealedClues.has(num) || state.bonus || state.blueReq != null) return;
+  if (state.roundEnded || state.revealedClues.has(num) || state.bonus || state.blueReq != null || state.reveal) return;
   if (state.mode === 'auto' && state.hasPickedClueThisTurn) {
     setBanner(`${state.players[state.turnIndex].name}, dê seu palpite ou passe a vez antes de abrir outra dica.`, 'warn');
     return;
   }
-
-  const card = currentCard();
-  const text = card.clues[num - 1] || 'Dica indisponível';
+  const text = state.roundClues[num - 1] || 'Dica indisponível';
   const special = isSpecialClue(text);
-
   state.revealedClues.set(num, { text, special });
+  state.lastClue = { num, text, special: !!special };
   const activePlayer = state.players[state.turnIndex];
 
   if (special) {
     if (special.type === 'skip') {
-      setBanner(`${activePlayer.name} tirou "${text}" e perdeu a vez nesta jogada!`, 'warn');
-      state.hasPickedClueThisTurn = false;
-      passTurnToNext(false);
-    } else if (special.type === 'move') {
+      showToast(`${activePlayer.name} tirou "Perca a vez"!`, 'warn');
+      passTurnToNext(`${activePlayer.name} tirou "${text}" e perdeu a vez.`, 'warn');
+      return;
+    }
+    if (special.type === 'move') {
       const res = advancePlayerPosition(state.turnIndex, special.delta, false);
-      setBanner(`${activePlayer.name} tirou "${text}"!`, 'warn');
+      setBanner(`${activePlayer.name} tirou "${text}"! Agora dê seu palpite.`, 'warn');
       if (res === 'victory') return;
       state.hasPickedClueThisTurn = true;
+      armTurnTimer();
     }
   } else {
     state.hasPickedClueThisTurn = true;
-    setBanner(`Dica ${num}: "${text}" — ${activePlayer.name}, dê seu palpite!`);
+    armTurnTimer();
+    setBanner(`${activePlayer.name}, dê seu palpite! Você tem ${fmtTime(TURN_SECONDS)}.`);
   }
-
   renderAll();
 }
 
-function passTurnToNext(eliminateCurrent, verdict) {
-  if (eliminateCurrent) {
-    state.eliminated.add(state.turnIndex);
-  }
+// A carta só acaba quando alguém acerta ou quando as 20 dicas foram abertas.
+function passTurnToNext(msg, tone) {
+  clearTurnTimer();
   state.hasPickedClueThisTurn = false;
   const next = nextEligibleGuesser(state.turnIndex);
-
   if (next === -1 || state.revealedClues.size >= 20) {
-    const card = currentCard();
-    state.roundEnded = true;
-    setBanner(`${verdict ? verdict + ' ' : ''}Ninguém acertou! A resposta era "${card.answer}". Iniciando próxima carta...`, 'err');
-    renderAll();
-    setTimeout(() => {
-      nextRound();
-    }, 2200);
+    endRoundNoWinner(msg);
     return;
   }
-
   state.turnIndex = next;
-  if (eliminateCurrent) {
-    const next = state.players[state.turnIndex].name;
-    setBanner(`${verdict ? verdict + ' ' : ''}Vez de ${next} escolher um número de 1 a 20.`, verdict ? 'err' : 'neutral');
-  }
+  setBanner(`${msg ? msg + ' ' : ''}Vez de ${state.players[next].name} escolher um número de 1 a 20.`, tone || 'neutral');
   renderAll();
 }
 
-function handleWinRound(winnerIdx) {
+function endRoundNoWinner(msg) {
+  const card = currentCard();
+  state.roundEnded = true;
+  clearTurnTimer();
+  setBanner(`${msg ? msg + ' ' : ''}Acabaram as dicas e ninguém acertou. A resposta era "${card.answer}".`, 'err');
+  renderAll();
+  showReveal({
+    tone: 'err',
+    kicker: 'Ninguém acertou! A palavra era',
+    word: card.answer,
+    detail: `Acabaram as 20 dicas. Categoria: ${card.category}.`,
+    then: nextRound
+  });
+}
+
+function handleWinRound(winnerIdx, guessText) {
   const k = state.revealedClues.size;
   const guesserPoints = Math.max(1, 20 - k);
   const winner = state.players[winnerIdx];
   const card = currentCard();
-
   state.roundEnded = true;
-  let statusMsg = `${winner.name} acertou "${card.answer}" e avançou ${guesserPoints} casas!`;
+  clearTurnTimer();
 
+  let statusMsg = `${winner.name} acertou "${card.answer}" e avançou ${guesserPoints} casas!`;
+  let detail = `${winner.name} avança ${guesserPoints} casas com ${k} dica${k === 1 ? '' : 's'} aberta${k === 1 ? '' : 's'}.`;
+  if (guessText && normalizeText(guessText) !== normalizeText(card.answer)) detail += ` Palpite aceito: "${guessText.trim()}".`;
   if (state.mode === 'human') {
     const mediator = state.players[state.mediatorIndex];
     if (k > 0) {
       const medRes = advancePlayerPosition(state.mediatorIndex, k, false);
       statusMsg += ` ${mediator.name} (mediador) avançou ${k}.`;
+      detail += ` ${mediator.name} (mediador) avança ${k}.`;
       if (medRes === 'victory') return;
     }
   }
 
-  const res = advancePlayerPosition(winnerIdx, guesserPoints, true);
+  const res = advancePlayerPosition(winnerIdx, guesserPoints, true, true);
+  if (res === 'victory') return;
   setBanner(statusMsg, 'ok');
   renderAll();
-
-  if (res === 'ok') {
-    setTimeout(() => {
-      nextRound();
-    }, 2000);
-  }
+  showReveal({
+    tone: 'ok',
+    kicker: `${winner.name} acertou!`,
+    word: card.answer,
+    detail,
+    then: res === 'bonus' ? () => openBonusDialog(winnerIdx) : nextRound
+  });
 }
 
 function nextRound() {
@@ -416,13 +584,13 @@ function isRemote(seat) { return !!(window.REDE && window.REDE.mesa.ligada(seat)
 function mediatorRemote() { return state.mode === 'human' && isRemote(state.mediatorIndex); }
 
 function isCorrect(card, raw) {
-  const guess = normalizeText(raw);
-  return !!guess && [card.answer, ...(card.aliases || [])].map(normalizeText).includes(guess);
+  return matchesAnswer(card, raw);
 }
 
 // Palpite do jogador da vez (modo automático)
 function submitGuess(raw, local) {
-  if (state.roundEnded || state.mode !== 'auto' || state.bonus || state.blueReq != null) return;
+  if (state.roundEnded || state.mode !== 'auto' || state.bonus || state.blueReq != null || state.reveal) return;
+  if (!state.hasPickedClueThisTurn) return;
   if (!normalizeText(raw)) {
     if (local) {
       elGuessInput.setAttribute('aria-invalid', 'true');
@@ -433,18 +601,19 @@ function submitGuess(raw, local) {
   }
   elGuessInput.removeAttribute('aria-invalid');
   if (isCorrect(currentCard(), raw)) {
-    handleWinRound(state.turnIndex);
+    handleWinRound(state.turnIndex, raw);
   } else {
+    const who = state.players[state.turnIndex].name;
     elGuessInput.value = '';
-    passTurnToNext(true, `${state.players[state.turnIndex].name} errou o palpite e saiu desta rodada.`);
+    showToast(`${who} errou: "${String(raw).trim().slice(0, 40)}"`, 'err');
+    passTurnToNext(`${who} errou ("${String(raw).trim().slice(0, 40)}").`, 'err');
   }
 }
 
 function passAction() {
   if (state.roundEnded || state.mode !== 'auto' || state.bonus || state.blueReq != null) return;
   elGuessInput.value = '';
-  setBanner(`${state.players[state.turnIndex].name} passou a vez sem palpitar.`);
-  passTurnToNext(false);
+  passTurnToNext(`${state.players[state.turnIndex].name} passou a vez.`);
 }
 
 elGuessForm.addEventListener('submit', (e) => {
@@ -458,7 +627,7 @@ elBtnPassTurn.addEventListener('click', () => { if (!isRemote(state.turnIndex)) 
 function judgeContext() {
   if (state.bonus && !state.bonus.finished) return { can: true, kind: 'bonus', who: state.players[state.bonus.playerIdx] };
   if (state.blueReq != null) return { can: true, kind: 'blue', who: state.players[state.blueReq] };
-  return { can: !state.roundEnded && state.revealedClues.size > 0, kind: 'turn', who: state.players[state.turnIndex] };
+  return { can: !state.roundEnded && !state.reveal && state.revealedClues.size > 0, kind: 'turn', who: state.players[state.turnIndex] };
 }
 
 function applyVerdict(hit) {
@@ -471,12 +640,17 @@ function applyVerdict(hit) {
     state.blueReq = null;
     consumeBlueChip(pid);
     if (hit) { handleWinRound(pid); return; }
+    showToast(`${state.players[pid].name} errou o palpite da Ficha Azul.`, 'err');
     setBanner(`${state.players[pid].name} usou a Ficha Azul e errou. A ficha voltou para a mesa.`, 'warn');
     renderAll();
     return;
   }
   if (hit) handleWinRound(state.turnIndex);
-  else passTurnToNext(true, `${state.players[state.turnIndex].name} errou e saiu desta rodada.`);
+  else {
+    const who = state.players[state.turnIndex].name;
+    showToast(`${who} errou!`, 'err');
+    passTurnToNext(`${who} errou.`, 'err');
+  }
 }
 
 function skipCard() {
@@ -484,9 +658,10 @@ function skipCard() {
   const card = currentCard();
   state.roundEnded = true;
   state.blueReq = null;
+  clearTurnTimer();
   setBanner(`Carta pulada. A resposta era "${card.answer}".`, 'warn');
   renderAll();
-  setTimeout(() => nextRound(), 1600);
+  showReveal({ tone: 'warn', kicker: 'Carta pulada. A palavra era', word: card.answer, detail: `Categoria: ${card.category}.`, then: nextRound });
 }
 
 elBtnToggleSecret.addEventListener('click', () => {
@@ -501,7 +676,7 @@ document.getElementById('btn-skip-card').addEventListener('click', skipCard);
 
 // Ficha Azul
 function openBlueDialog() {
-  if (state.roundEnded || state.bonus || state.blueReq != null) return;
+  if (state.roundEnded || state.bonus || state.blueReq != null || state.reveal) return;
   const candidates = state.players.filter(
     (p) => p.blueChips > 0 && !isRemote(p.id) && !(state.mode === 'human' && p.id === state.mediatorIndex)
   );
@@ -538,11 +713,12 @@ function consumeBlueChip(playerId) {
 
 function blueGuessAuto(pid, raw) {
   const p = state.players[pid];
-  if (!p || p.blueChips < 1 || state.roundEnded || state.bonus || state.blueReq != null || state.mode !== 'auto') return false;
+  if (!p || p.blueChips < 1 || state.roundEnded || state.bonus || state.blueReq != null || state.reveal || state.mode !== 'auto') return false;
   if (!normalizeText(raw)) return false;
   consumeBlueChip(pid);
-  if (isCorrect(currentCard(), raw)) handleWinRound(pid);
+  if (isCorrect(currentCard(), raw)) handleWinRound(pid, raw);
   else {
+    showToast(`${p.name} errou com a Ficha Azul: "${String(raw).trim().slice(0, 40)}"`, 'err');
     setBanner(`${p.name} gastou a Ficha Azul, mas errou! O turno normal continua.`, 'err');
     renderAll();
   }
@@ -551,7 +727,7 @@ function blueGuessAuto(pid, raw) {
 
 function requestBlue(pid) {
   const p = state.players[pid];
-  if (!p || p.blueChips < 1 || state.roundEnded || state.bonus || state.blueReq != null || state.mode !== 'human') return false;
+  if (!p || p.blueChips < 1 || state.roundEnded || state.bonus || state.blueReq != null || state.reveal || state.mode !== 'human') return false;
   if (pid === state.mediatorIndex) return false;
   state.blueReq = pid;
   setBanner(`${p.name} usou a Ficha Azul e vai palpitar. O mediador julga.`, 'warn');
@@ -576,7 +752,7 @@ document.getElementById('btn-blue-human-use').addEventListener('click', () => {
 function openBonusDialog(playerIdx) {
   state.deckIndex += 1;
   const bonusCard = currentCard();
-  state.bonus = { playerIdx, card: bonusCard, cluesDrawn: [], finished: false };
+  state.bonus = { playerIdx, card: bonusCard, clues: shuffle(bonusCard.clues), cluesDrawn: [], finished: false };
   const p = state.players[playerIdx];
   document.getElementById('bonus-intro').textContent =
     `${p.name} parou em uma casa ?! Peça até 5 dicas e dê apenas 1 palpite único.`;
@@ -592,17 +768,18 @@ function drawNextBonusClue() {
   if (!state.bonus || state.bonus.finished) return;
   if (state.bonus.cluesDrawn.length >= 5) return;
   const idx = state.bonus.cluesDrawn.length;
-  const text = state.bonus.card.clues[idx] || 'Dica extra';
+  const text = state.bonus.clues[idx] || 'Dica extra';
   state.bonus.cluesDrawn.push(text);
   if (normalizeText(text).includes('perca')) {
     state.bonus.finished = true;
+    const answer = state.bonus.card.answer;
     setBanner('Perca a vez na cartela-bônus! Bônus cancelado.', 'err');
     renderBonusDialog();
     setTimeout(() => {
       document.getElementById('dialog-bonus').close();
       state.bonus = null;
-      nextRound();
-    }, 1500);
+      showReveal({ tone: 'err', kicker: 'Bônus cancelado. A palavra era', word: answer, detail: 'Saiu "Perca a vez" na cartela-bônus.', then: nextRound });
+    }, 1300);
     return;
   }
   renderBonusDialog();
@@ -655,11 +832,12 @@ function finishBonus(hit) {
     setBanner(`${p.name} acertou o bônus "${card.answer}" e avançou +${reward} casas!`, 'ok');
     renderAll();
     if (res === 'victory') return;
+    showReveal({ tone: 'ok', kicker: `${p.name} acertou o bônus!`, word: card.answer, detail: `Avança mais ${reward} casas.`, then: nextRound });
   } else {
     setBanner(`${p.name} errou a cartela-bônus ("${card.answer}").`, 'err');
     renderAll();
+    showReveal({ tone: 'err', kicker: `${p.name} errou o bônus. A palavra era`, word: card.answer, detail: '', then: nextRound });
   }
-  setTimeout(() => nextRound(), 1600);
 }
 
 function bonusGuessAuto(raw) {
@@ -682,8 +860,10 @@ document.getElementById('btn-bonus-miss').addEventListener('click', () => finish
 function showVictory(winner) {
   state.winner = { name: winner.name, pos: winner.pos, round: state.roundNumber };
   document.getElementById('victory-winner').textContent = `${winner.name} venceu!`;
+  clearTurnTimer();
+  const card = state.deck.length ? currentCard() : null;
   document.getElementById('victory-summary').textContent =
-    `Chegou à casa ${winner.pos} em ${state.roundNumber} rodadas.`;
+    `Chegou à casa ${winner.pos} em ${state.roundNumber} rodadas.` + (card ? ` Última palavra: ${card.answer}.` : '');
   document.getElementById('dialog-victory').showModal();
   if (typeof pushViews === 'function') pushViews();
 }
@@ -860,12 +1040,29 @@ function renderRoundPanel() {
       btn.disabled = true;
       btn.setAttribute('aria-label', `Dica ${n} já usada`);
     } else {
-      btn.disabled = state.roundEnded || remoteTurn || state.blueReq != null || (state.mode === 'auto' && state.hasPickedClueThisTurn);
+      btn.disabled = state.roundEnded || remoteTurn || state.blueReq != null || !!state.reveal || (state.mode === 'auto' && state.hasPickedClueThisTurn);
       btn.addEventListener('click', () => onCluePick(n));
     }
 
     elClueGrid.appendChild(btn);
   }
+
+  // Dica escolhida em destaque
+  if (state.lastClue && !state.roundEnded) {
+    const key = String(state.lastClue.num) + '|' + state.roundNumber;
+    elSpotlight.hidden = false;
+    elSpotlight.classList.toggle('spotlight--special', state.lastClue.special);
+    elSpotNum.textContent = `Dica ${state.lastClue.num}`;
+    elSpotText.textContent = state.lastClue.text;
+    if (elSpotlight.dataset.key !== key) {
+      elSpotlight.dataset.key = key;
+      elSpotlight.classList.remove('spotlight--pop'); void elSpotlight.offsetWidth; elSpotlight.classList.add('spotlight--pop');
+    }
+  } else {
+    elSpotlight.hidden = true;
+    elSpotlight.dataset.key = '';
+  }
+  updateTimerUI();
 
   // Revealed clues feed (newest first)
   elClueFeed.innerHTML = '';

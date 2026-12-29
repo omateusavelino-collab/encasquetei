@@ -8,6 +8,12 @@ Jogo de pistas e palpites para **PC e Android**, construído com **HTML/CSS/Java
 - **20 pistas por carta** nas 5 categorias (**Pessoa, Lugar, Coisa, Ano e Digital**), com instruções especiais (*Perca a vez*, *Avance X casas*, *Volte X casas*).
 - **Modo um aparelho ou vários celulares:** suporte a **Celulares** em rede com **QR Code** (`celulares.js`, `rede.js`, `qr.js`).
 - **Leitor de QR próprio** (`leitor.js`), sem biblioteca e sem `BarcodeDetector`: funciona no Chrome e no Edge de computador, no Android, no Safari e no Firefox. A câmera só abre em `https` ou `localhost`; sem câmera, é possível colar o código.
+- **Rodada até o fim:** errar não tira ninguém da carta; a vez passa e a carta segue até alguém acertar ou acabarem as 20 dicas.
+- **1:30 para responder** depois de abrir a dica, com contagem na mesa e no celular. Se o tempo acaba, a vez passa.
+- **Pop-up com a palavra** ao acertar, quando ninguém acerta, ao pular a carta e no bônus.
+- **Palpites tolerantes:** aceita acentos faltando, pequenos erros de digitação e, em Pessoa e Lugar, só parte do nome (ex.: “Frida” ou “Kahlo”).
+- **Dicas menos óbvias:** a ordem das dicas é embaralhada a cada carta e `npm run verify` barra dicas que citam a resposta, a letra inicial ou o tamanho da palavra.
+- **Celular com um QR só:** com internet nos dois aparelhos, o celular devolve o código para a mesa sozinho (ponte pública ntfy.sh, tópico aleatório por pareamento). Sem internet, o passo 2 manual continua disponível.
 - **Fichas Vermelhas, Ficha Amarela e Fichas Azuis** com pontuação fiel ao jogo e **Cartela-Bônus (`?`)**.
 - **Funciona offline** como PWA e gera **APK Android** automático via GitHub Actions.
 

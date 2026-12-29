@@ -1,4 +1,4 @@
-const CACHE_NAME = 'escasquetei-v3';
+const CACHE_NAME = 'escasquetei-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -34,6 +34,8 @@ self.addEventListener('activate', (event) => {
 
 self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET') return;
+  // ponte de conexão dos celulares (ntfy.sh) e outros domínios: nunca passam pelo cache
+  if (new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(
     caches.match(event.request).then((cached) => cached || fetch(event.request))
   );

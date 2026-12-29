@@ -161,6 +161,19 @@
               </div>
               <p class="status-banner mt-sm" id="remote-wait" role="status" hidden></p>
 
+              <!-- Dica escolhida em destaque + tempo para responder -->
+              <div class="spotlight mt-md" id="clue-spotlight" role="status" aria-live="polite" hidden>
+                <div class="spotlight-head">
+                  <span class="spotlight-num" id="spot-num">Dica</span>
+                  <div class="turn-timer" id="turn-timer" hidden>
+                    <span class="turn-timer-label">Tempo</span>
+                    <strong class="turn-timer-val num" id="turn-timer-val">1:30</strong>
+                  </div>
+                </div>
+                <p class="spotlight-text" id="spot-text"></p>
+                <div class="timer-track" aria-hidden="true"><span class="timer-fill" id="turn-timer-bar"></span></div>
+              </div>
+
               <!-- Mediador humano: resposta secreta sob demanda e veredito sempre à vista -->
               <div class="well mt-md mediator-box" id="mediator-panel" hidden>
                 <div class="mediator-head">
@@ -191,13 +204,15 @@
                 </div>
                 <div class="action-row">
                   <button type="button" class="btn btn--sm btn--ghost" id="btn-pass-turn">Passar sem palpitar</button>
-                  <button type="button" class="btn btn--sm btn--blue" id="btn-blue-chip">Usar Ficha Azul</button>
                 </div>
+                <button type="button" class="btn btn--blue btn--chip mt-md" id="btn-blue-chip"><span class="chip-icon" aria-hidden="true"></span><span>Usar Ficha Azul</span><span class="chip-sub">palpite fora da vez</span></button>
               </form>
 
-              <div class="action-row" id="human-extra-actions" hidden>
-                <button type="button" class="btn btn--sm btn--blue" id="btn-blue-chip-human">Usar Ficha Azul</button>
-                <button type="button" class="btn btn--sm btn--ghost" id="btn-skip-card">Pular carta sem vencedor</button>
+              <div id="human-extra-actions" hidden>
+                <button type="button" class="btn btn--blue btn--chip" id="btn-blue-chip-human"><span class="chip-icon" aria-hidden="true"></span><span>Usar Ficha Azul</span><span class="chip-sub">palpite fora da vez</span></button>
+                <div class="action-row">
+                  <button type="button" class="btn btn--sm btn--ghost" id="btn-skip-card">Pular carta sem vencedor</button>
+                </div>
               </div>
 
               <div class="clue-feed" id="clue-feed" aria-label="Dicas reveladas na rodada"></div>
@@ -230,8 +245,8 @@
               </div>
             </li>
             <li id="join-step2" class="step-locked" aria-disabled="true">
-              <p class="pair-step-title">2. Leve o código deste celular para a mesa</p>
-              <p class="pair-hint" id="join-step2-hint">Este passo libera depois que você continuar o passo 1.</p>
+              <p class="pair-step-title">2. Só se não conectar sozinho</p>
+              <p class="pair-hint" id="join-step2-hint">Com internet, o celular conecta sozinho depois de ler o QR. Este passo só aparece se a conexão automática falhar.</p>
               <div class="step-body" id="join-step2-body" hidden>
                 <div class="qr-box"><canvas id="join-qr" role="img" aria-label="QR de resposta para a mesa"></canvas></div>
                 <div class="field mt-sm">
@@ -281,10 +296,10 @@
       <input type="text" id="blue-guess-input" class="input" placeholder="Digite o palpite" autocomplete="off" />
     </div>
     <div class="action-row mt-lg" id="blue-auto-actions">
-      <button type="button" class="btn btn--blue" id="btn-confirm-blue-auto">Confirmar palpite azul</button>
+      <button type="button" class="btn btn--blue btn--chip" id="btn-confirm-blue-auto"><span class="chip-icon" aria-hidden="true"></span><span>Confirmar palpite azul</span></button>
     </div>
     <div class="action-row mt-lg" id="blue-human-actions" hidden>
-      <button type="button" class="btn btn--blue" id="btn-blue-human-use">Usar a ficha e palpitar</button>
+      <button type="button" class="btn btn--blue btn--chip" id="btn-blue-human-use"><span class="chip-icon" aria-hidden="true"></span><span>Usar a ficha e palpitar</span></button>
       <p class="brand-sub">O mediador julga o palpite, no aparelho dele ou aqui.</p>
     </div>
   </dialog>
@@ -334,7 +349,8 @@
     </div>
     <div class="well">
       <p><strong>1. Objetivo:</strong> ser o primeiro jogador ou equipe a alcançar a casa 130 (FIM).</p>
-      <p class="mt-sm"><strong>2. A Rodada:</strong> a ficha amarela marca a categoria (Pessoa, Lugar, Coisa, Ano ou Digital). Cada jogador escolhe um número de 1 a 20, coloca uma ficha vermelha e ouve a dica. Se errar o palpite, fica fora daquela carta até a próxima rodada.</p>
+      <p class="mt-sm"><strong>2. A Rodada:</strong> a ficha amarela marca a categoria (Pessoa, Lugar, Coisa, Ano ou Digital). Na sua vez, escolha um número de 1 a 20, coloque uma ficha vermelha e ouça a dica. Você tem <strong>1:30</strong> para responder. Se errar, passar ou o tempo acabar, a vez vai para o próximo. A carta continua até alguém acertar ou acabarem as 20 dicas. A ordem das dicas muda a cada carta.</p>
+      <p class="mt-sm"><strong>Palpites:</strong> pequenos erros de digitação e acentos são aceitos. Em Pessoa e Lugar, vale só parte do nome (ex.: “Frida” ou “Kahlo”).</p>
       <p class="mt-sm"><strong>3. Pontuação Dupla:</strong> quem acerta avança <strong>20 − dicas usadas</strong>. No modo Mediador Humano, o mediador avança <strong>1 casa por dica usada</strong>.</p>
       <p class="mt-sm"><strong>4. Fichas Azuis:</strong> permitem dar 1 palpite a qualquer momento antes da escolha da próxima dica, sem perder a própria vez. Após usar, a ficha volta à mesa.</p>
       <p class="mt-sm"><strong>5. Casa ?:</strong> ao parar exatamente numa casa ?, você joga uma cartela-bônus de até 5 dicas (10, 8, 6, 4 ou 2 casas). Se sair “Perca a vez”, o bônus é cancelado.</p>
@@ -373,6 +389,19 @@
     </form>
     <div class="well mt-md" id="comm-list"></div>
   </dialog>
+
+  <!-- DIALOG: PALAVRA REVELADA (acerto, erro, carta pulada) -->
+  <dialog class="dialog reveal" id="dialog-reveal" aria-labelledby="reveal-kicker" aria-describedby="reveal-word">
+    <p class="reveal-kicker" id="reveal-kicker">Acertou!</p>
+    <div class="reveal-word" id="reveal-word">---</div>
+    <p class="reveal-detail" id="reveal-detail"></p>
+    <div class="reveal-foot">
+      <button type="button" class="btn btn--primary btn--lg" id="btn-reveal-next">Próxima carta</button>
+      <span class="reveal-count" id="reveal-count"></span>
+    </div>
+  </dialog>
+
+  <div class="toast" id="toast" role="status" aria-live="assertive" hidden></div>
 
   <!-- DIALOG: VICTORY -->
   <dialog class="dialog" id="dialog-victory" aria-labelledby="dialog-victory-title">
@@ -421,8 +450,8 @@
         </div>
       </li>
       <li>
-        <p class="pair-step-title">2. Traga o código do celular de volta</p>
-        <p class="pair-hint">O celular mostra um QR e um código depois do passo 1. Leia o QR ou cole o código aqui.</p>
+        <p class="pair-step-title">2. Só se o celular não conectar sozinho</p>
+        <p class="pair-hint" id="pair-auto-hint">Com internet nos dois aparelhos, o celular conecta sozinho logo depois de ler o QR. Sem internet, leia aqui o QR que aparece no celular ou cole o código.</p>
         <div class="action-row"><button type="button" class="btn btn--primary" id="pair-cam" aria-pressed="false">Abrir câmera e ler o QR</button></div>
         <video id="pair-video" class="cam" playsinline muted hidden></video>
         <p class="status-banner" id="pair-cam-status" role="status" hidden></p>
