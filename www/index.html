@@ -451,7 +451,9 @@
       </li>
       <li>
         <p class="pair-step-title">2. Só se o celular não conectar sozinho</p>
-        <p class="pair-hint" id="pair-auto-hint">Com internet nos dois aparelhos, o celular conecta sozinho logo depois de ler o QR. Sem internet, leia aqui o QR que aparece no celular ou cole o código.</p>
+        <p class="pair-hint" id="pair-auto-hint">Com internet nos dois aparelhos, o celular conecta sozinho logo depois de ler o QR. Não precisa fazer nada aqui.</p>
+        <div class="action-row" id="pair-manual-row"><button type="button" class="btn btn--sm btn--ghost" id="pair-manual">Conectar manualmente</button></div>
+        <div id="pair-step2-body" hidden>
         <div class="action-row"><button type="button" class="btn btn--primary" id="pair-cam" aria-pressed="false">Abrir câmera e ler o QR</button></div>
         <video id="pair-video" class="cam" playsinline muted hidden></video>
         <p class="status-banner" id="pair-cam-status" role="status" hidden></p>
@@ -462,6 +464,7 @@
         <div class="action-row">
           <button type="button" class="btn btn--sm btn--ghost" id="pair-paste">Colar</button>
           <button type="button" class="btn btn--sm btn--yellow" id="pair-connect">Conectar</button>
+        </div>
         </div>
       </li>
     </ol>

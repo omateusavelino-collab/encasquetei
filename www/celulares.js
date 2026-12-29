@@ -243,6 +243,14 @@
   function abreDevices() { renderDevices(); $('dialog-devices').showModal(); }
 
   function paraCamera() { leitorMesa.fecha(); }
+  var reservaMesa = 0;
+  function manualMesa(aberto, abreCam) {
+    clearTimeout(reservaMesa);
+    $('pair-step2-body').hidden = !aberto;
+    $('pair-manual-row').hidden = aberto;
+    if (aberto && abreCam) leitorMesa.abre(true);
+  }
+  $('pair-manual').addEventListener('click', function () { manualMesa(true, true); });
 
   async function abrePar(a) {
     seatEmPareamento = a.id;
@@ -251,6 +259,7 @@
     aviso($('pair-status'), '');
     $('pair-share').hidden = !navigator.share;
     $('pair-video').hidden = true;
+    paraCamera(); manualMesa(false);
     var qr = $('pair-qr'); qr.getContext('2d').clearRect(0, 0, qr.width, qr.height);
       if (!$('dialog-pair').open) $('dialog-pair').showModal();
     try {
@@ -266,8 +275,12 @@
         }, function () {
           if (seatEmPareamento !== a.id) return;
           $('pair-offer-state').textContent = 'Sem internet para a conexão automática: depois que o celular ler o QR, faça o passo 2.';
-          leitorMesa.abre(true);
+          manualMesa(true, true);
         });
+        // só oferece o passo manual se nada chegar em 25 s
+        reservaMesa = setTimeout(function () {
+          if (seatEmPareamento === a.id && R.mesa.estado(a.id) !== 'ligada') manualMesa(true, false);
+        }, 25000);
     } catch (e) {
       $('pair-offer-state').textContent = '';
       aviso($('pair-status'), 'Não deu para gerar o código: ' + e.message, 'err');
@@ -296,7 +309,7 @@
   $('pair-paste').addEventListener('click', function () { cola($('pair-answer'), conecta, $('pair-status')); });
   aoColarNoCampo($('pair-answer'), conecta);
   $('pair-close').addEventListener('click', function () { $('dialog-pair').close(); });
-    $('dialog-pair').addEventListener('close', function () { paraCamera(); fechaPonte(); var id = seatEmPareamento; seatEmPareamento = null; if (id != null && R.mesa.estado(id) === 'pareando') R.mesa.solta(id); renderDevices(); });
+    $('dialog-pair').addEventListener('close', function () { paraCamera(); fechaPonte(); clearTimeout(reservaMesa); var id = seatEmPareamento; seatEmPareamento = null; if (id != null && R.mesa.estado(id) === 'pareando') R.mesa.solta(id); renderDevices(); });
   var leitorMesa = leitorDe({ video: $('pair-video'), botao: $('pair-cam'), painel: $('pair-cam-status'), tipo: 1,
     dica: 'Câmera aberta. Aponte para o QR que aparece no celular.', aoLer: conecta });
   $('btn-devices').addEventListener('click', abreDevices);

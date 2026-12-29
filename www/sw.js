@@ -1,4 +1,4 @@
-const CACHE_NAME = 'escasquetei-v4';
+const CACHE_NAME = 'escasquetei-v5';
 const ASSETS = [
   './',
   './index.html',
@@ -37,6 +37,10 @@ self.addEventListener('fetch', (event) => {
   // ponte de conexão dos celulares (ntfy.sh) e outros domínios: nunca passam pelo cache
   if (new URL(event.request.url).origin !== self.location.origin) return;
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request))
+    // rede primeiro: versões novas publicadas chegam na hora; o cache só serve offline
+    fetch(event.request).then((res) => {
+      if (res && res.ok) { const copy = res.clone(); caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)); }
+      return res;
+    }).catch(() => caches.match(event.request))
   );
 });
