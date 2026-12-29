@@ -1,4 +1,4 @@
-const CACHE_NAME = 'escasquetei-v5';
+const CACHE_NAME = 'escasquetei-v6';
 const ASSETS = [
   './',
   './index.html',

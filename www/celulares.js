@@ -83,22 +83,52 @@
     var extra = topico ? '&r=' + topico : '';
     return /^https?:$/.test(location.protocol) ? location.origin + location.pathname + '#j=' + cod + extra : '#j=' + cod + extra;
   }
-  function enviaPonte(topico, cod) {
-    return fetch(PONTE + topico, { method: 'POST', body: cod, mode: 'no-cors', cache: 'no-store' });
+  // envia com até 4 tentativas (CORS normal para saber se chegou; no-cors como último recurso)
+  async function enviaPonte(topico, cod) {
+    for (var i = 0; i < 4; i++) {
+      try {
+        var r = await fetch(PONTE + topico, { method: 'POST', body: cod, cache: 'no-store' });
+        if (r.ok) return true;
+      } catch (e) { /* tenta de novo */ }
+      await new Promise(function (ok) { setTimeout(ok, 1200); });
+    }
+    await fetch(PONTE + topico, { method: 'POST', body: cod, mode: 'no-cors', cache: 'no-store' });
+    return true;
   }
-  var ouvinte = null;
-  function fechaPonte() { if (ouvinte) { try { ouvinte.close(); } catch (e) { /* já fechado */ } ouvinte = null; } }
+  var ouvinte = null, sondagem = 0, vistos = {};
+  function fechaPonte() {
+    if (ouvinte) { try { ouvinte.close(); } catch (e) { /* já fechado */ } ouvinte = null; }
+    clearInterval(sondagem); sondagem = 0;
+  }
+  // escuta por dois caminhos ao mesmo tempo: SSE (rápido) e consulta a cada 2 s (funciona mesmo se o SSE for bloqueado)
   function ouvePonte(topico, aoChegar, aoFalhar) {
-    fechaPonte();
-    if (typeof EventSource === 'undefined' || !navigator.onLine) { aoFalhar(); return; }
-    var es, abriu = false;
-    try { es = new EventSource(PONTE + topico + '/sse?since=10m'); } catch (e) { aoFalhar(); return; }
-    ouvinte = es;
-    es.onopen = function () { abriu = true; };
-    es.onmessage = function (e) {
-      try { var d = JSON.parse(e.data); if (d && d.event === 'message' && d.message) aoChegar(String(d.message)); } catch (x) { /* ignora */ }
-    };
-    es.onerror = function () { if (!abriu) { fechaPonte(); aoFalhar(); } };
+    fechaPonte(); vistos = {};
+    if (!navigator.onLine) { aoFalhar(); return; }
+    var entregue = false, falhas = 0;
+    function recebe(d) {
+      if (entregue || !d || d.event !== 'message' || !d.message || vistos[d.id]) return;
+      vistos[d.id] = 1; entregue = true; aoChegar(String(d.message));
+      setTimeout(function () { entregue = false; }, 4000); // permite nova tentativa se a primeira falhar
+    }
+    if (typeof EventSource !== 'undefined') {
+      try {
+        var es = new EventSource(PONTE + topico + '/sse?since=10m');
+        ouvinte = es;
+        es.onmessage = function (e) { try { recebe(JSON.parse(e.data)); } catch (x) { /* ignora */ } };
+        es.addEventListener('message', function () { /* coberto por onmessage */ });
+      } catch (e) { /* segue com a consulta */ }
+    }
+    var t0 = Math.floor(Date.now() / 1000) - 60;
+    sondagem = setInterval(async function () {
+      try {
+        var r = await fetch(PONTE + topico + '/json?poll=1&since=' + t0, { cache: 'no-store' });
+        if (!r.ok) throw new Error(r.status);
+        falhas = 0;
+        (await r.text()).split('\n').forEach(function (l) { if (l.trim()) { try { recebe(JSON.parse(l)); } catch (x) { /* linha ruim */ } } });
+      } catch (e) {
+        if (++falhas === 4 && !ouvinte) aoFalhar();
+      }
+    }, 2000);
   }
 
   /* ---------- assentos ---------- */
@@ -375,8 +405,8 @@
         enviaPonte(topico, cod).catch(function () { mostraPasso2('Sem internet para conectar sozinho. Mostre o QR abaixo para a mesa.'); });
         // se em alguns segundos a mesa não mandar nada, libera o caminho manual
         reserva = setTimeout(function () {
-          if (modoCelular && !$('screen-join').hidden) mostraPasso2('Não conectou sozinho. Mostre o QR abaixo para a mesa (passo 2 da janela Conectar celular).');
-        }, 9000);
+          if (modoCelular && !$('screen-join').hidden) mostraPasso2('Ainda tentando conectar sozinho… Se demorar, mostre o QR abaixo para a mesa (passo 2).');
+        }, 20000);
       } catch (e) { aviso($('join-status'), e.message, 'err'); }
     }
   $('btn-join-mode').addEventListener('click', entraModoCelular);
