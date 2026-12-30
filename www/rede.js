@@ -195,7 +195,12 @@
     conn.on('close', function () { fake.readyState = 'closed'; if (fake.onclose) fake.onclose(); });
     conn.on('error', function () { fake.readyState = 'closed'; if (fake.onclose) fake.onclose(); });
   };
-  var PEER_OPC = { debug: 0, config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:global.stun.twilio.com:3478' }] } };
+  // STUN acha o caminho direto; TURN (do próprio PeerJS) retransmite quando a rede não deixa os aparelhos se falarem direto
+  var PEER_OPC = { debug: 0, config: { iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' }
+  ], iceCandidatePoolSize: 2 } };
   function rapidaDisponivel() { return typeof window.Peer === 'function' && navigator.onLine !== false; }
   function aleatorio(n) { var a = new Uint8Array(n); crypto.getRandomValues(a); return b64u(a).replace(/[-_]/g, 'x'); }
   function abrePeer(id) {

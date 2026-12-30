@@ -189,13 +189,31 @@ function saveCommunityCards(cards) {
   }
 }
 
+// Sem repetição entre partidas: cada aparelho lembra as cartas já jogadas e começa pelas inéditas.
+const SEEN_KEY = 'escasquetei-cartas-vistas';
+function loadSeen() { try { const v = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
+function saveSeen(v) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(v.slice(-2000))); } catch { /* sem espaço */ } }
+const cardKey = (c) => c.id || c.answer;
+
 function buildDeck() {
-  const combined = [...BASE_DECK, ...loadCommunityCards()];
-  return shuffle(combined);
+  const all = [...BASE_DECK, ...loadCommunityCards()];
+  const seen = loadSeen();
+  const order = new Map(seen.map((id, i) => [id, i]));
+  const fresh = shuffle(all.filter((c) => !order.has(cardKey(c))));
+  // as já vistas vão para o fim, das mais antigas para as mais recentes
+  const old = all.filter((c) => order.has(cardKey(c))).sort((a, b) => order.get(cardKey(a)) - order.get(cardKey(b)));
+  if (!fresh.length) saveSeen(seen.slice(-Math.floor(all.length / 2)));
+  return [...fresh, ...old];
 }
 
+let lastSeenKey = null;
 function currentCard() {
-  return state.deck[state.deckIndex % state.deck.length];
+  const c = state.deck[state.deckIndex % state.deck.length];
+  if (c && cardKey(c) !== lastSeenKey) {
+    lastSeenKey = cardKey(c);
+    saveSeen([...loadSeen().filter((x) => x !== lastSeenKey), lastSeenKey]);
+  }
+  return c;
 }
 
 function isSpecialClue(text) {
