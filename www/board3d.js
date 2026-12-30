@@ -1,4 +1,4 @@
-/* Escasquetei · tabuleiro em 8, desenhado em canvas e visto em 2D, 2,5D ou 3D.
+/* Encasquetei · tabuleiro em 8, desenhado em canvas e visto em 2D, 2,5D ou 3D.
    A trilha é uma espiral de 131 casas (0 a 130) que contorna os dois lobos do 8 e entra para o centro:
    a cor vai do amarelo da borda ao roxo do miolo, então a cor sempre diz o quanto falta.
    Projeção própria (giro, inclinação, zoom, pan, câmera que segue o peão). Cores só dos tokens do styles.css. */
@@ -730,7 +730,7 @@
     if (top.r > bot.r) { var tmp = top; top = bot; bot = tmp; }
     var c = top.r;
     // o nome (de <html data-nome>) vai em duas linhas sob o 8, partido ao meio
-    var nome = (document.documentElement.dataset.nome || 'Escasquetei').toUpperCase();
+    var nome = (document.documentElement.dataset.nome || 'Encasquetei').toUpperCase();
     var corte = Math.floor(nome.length / 2);
     this.flat('8', top.x, top.y, c * 0.9, th.accent, 800, null, 0, -c * 0.42);
     this.flat(nome.slice(0, corte), top.x, top.y, c * 0.3, th.paper, 800, null, 0, c * 0.2);
