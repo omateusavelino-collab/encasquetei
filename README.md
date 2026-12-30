@@ -1,4 +1,4 @@
-# Escasquetei
+# Encasquetei
 
 Jogo de pistas e palpites para **PC e Android**, construído com **HTML/CSS/JavaScript puro**, tabuleiro em 8 (`2D`, `2,5D` e `3D`) de 130 casas e empacotamento Android via **Capacitor + GitHub Actions**.
 
@@ -31,5 +31,5 @@ Acesse `http://localhost:8080` no navegador (ou abra `www/index.html` diretament
 
 ## Como gerar / baixar o APK Android
 
-- **Pelo GitHub Actions:** a cada push na `main`, o workflow `.github/workflows/build-apk.yml` compila o projeto Android com **Capacitor + Gradle** e disponibiliza o arquivo **`escasquetei.apk`** nos **Artifacts** da execução.
-- **Por Release:** ao criar uma tag `v*` (ex: `v1.0.0`), o workflow anexa automaticamente o `escasquetei.apk` em uma **GitHub Release**.
+- **Pelo GitHub Actions:** a cada push na `main`, o workflow `.github/workflows/build-apk.yml` compila o projeto Android com **Capacitor + Gradle** e disponibiliza o arquivo **`encasquetei.apk`** nos **Artifacts** da execução.
+- **Por Release:** ao criar uma tag `v*` (ex: `v1.0.0`), o workflow anexa automaticamente o `encasquetei.apk` em uma **GitHub Release**.
