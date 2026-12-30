@@ -1,6 +1,6 @@
 {
-  "name": "Escasquetei: jogo de pistas e palpites",
-  "short_name": "Escasquetei",
+  "name": "Encasquetei: jogo de pistas e palpites",
+  "short_name": "Encasquetei",
   "description": "Jogo de pistas e palpites com tabuleiro em 8 (2D, 2,5D e 3D), 130 casas, fichas vermelhas, azuis, amarela e cartela-bônus. Joga em um aparelho ou com vários celulares.",
   "start_url": "./index.html",
   "display": "standalone",
