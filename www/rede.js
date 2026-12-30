@@ -192,8 +192,9 @@
     var abre = function () { if (fake.readyState === 'open') return; fake.readyState = 'open'; if (fake.onopen) fake.onopen(); };
     conn.on('open', abre); if (conn.open) setTimeout(abre, 0);
     conn.on('data', function (d) { if (fake.onmessage) fake.onmessage({ data: typeof d === 'string' ? d : JSON.stringify(d) }); });
-    conn.on('close', function () { fake.readyState = 'closed'; if (fake.onclose) fake.onclose(); });
-    conn.on('error', function () { fake.readyState = 'closed'; if (fake.onclose) fake.onclose(); });
+    var self = this, fim = function () { if (self.conn !== conn) return; fake.readyState = 'closed'; if (fake.onclose) fake.onclose(); };
+    conn.on('close', fim);
+    conn.on('error', fim);
   };
   // STUN acha o caminho direto; TURN (do próprio PeerJS) retransmite quando a rede não deixa os aparelhos se falarem direto
   var PEER_OPC = { debug: 0, config: { iceServers: [
@@ -242,9 +243,12 @@
       p.on('connection', function (conn) {
         var n = conn.metadata && conn.metadata.n, seat = self.pendentes[n];
         if (seat == null) { try { conn.close(); } catch (e) { /* ok */ } return; }
-        delete self.pendentes[n];
-        var s = self.salas[seat]; if (!s) { try { conn.close(); } catch (e) { /* ok */ } return; }
+        var s = self.salas[seat]; if (!s || s.estado === 'ligada') { try { conn.close(); } catch (e) { /* ok */ } return; }
+        // a senha vale até ligar, para o celular poder tentar de novo
+        if (s.conn && s.conn !== conn) { var velha = s.conn; s.conn = null; try { velha.close(); } catch (e) { /* ok */ } }
+        s.estado = 'pareando';
         s._ligaPeer(conn);
+        s.aoEstado(function (e) { if (e === 'ligada' && self.pendentes[n] === seat) delete self.pendentes[n]; });
       });
       return p;
     },
@@ -286,7 +290,7 @@
       var conn = p.connect(r.id, { metadata: { n: r.n }, serialization: 'json', reliable: true });
       s._ligaPeer(conn);
       p.on('error', function (e) { if (s.estado !== 'ligada') s._muda('caiu', e && e.type === 'peer-unavailable' ? 'mesa' : 'conexao'); });
-      var ok = await s.espera(20000);
+      var ok = await s.espera(30000);
       if (!ok) throw new Error(s.motivo === 'mesa' ? 'A mesa não está esperando este QR. Gere um novo na mesa.' : 'Não conectou. Confira a internet dos dois aparelhos.');
       return true;
     },

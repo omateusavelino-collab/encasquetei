@@ -291,25 +291,32 @@
   }
   function fechaQuandoLigar(id) {
     var s = R.mesa.salas[id]; if (!s) return;
-    s.espera(30 * 60000).then(function (ok) {
-      if (!ok || seatEmPareamento !== id) return;
+    // espera ligar mesmo depois de tentativas que caíram (o celular tenta até 3 vezes)
+    var off = s.aoEstado(function (e) {
+      if (e !== 'ligada') return;
+      off();
+      if (seatEmPareamento !== id) return;
       aviso($('pair-status'), 'Celular conectado.', 'ok'); paraCamera();
       setTimeout(function () { if ($('dialog-pair').open) $('dialog-pair').close(); renderDevices(); if (!$('dialog-devices').open) $('dialog-devices').showModal(); }, 700);
     });
   }
+
   // Caminho principal: um QR só, com internet (PeerJS). Sem internet, cai no pareamento manual de dois códigos.
   async function abrePar(a) {
     var qr = preparaJanela(a);
     manualMesa(false);
     if (!R.rapidaDisponivel()) { abreParManual(a, 'Sem internet: use o pareamento manual (dois QRs, mesmo Wi-Fi).'); return; }
     try {
-      var t = await R.mesa.pareiaRapido(a.id), alvo = urlRapida(t);
+      var t;
+      try { t = await R.mesa.pareiaRapido(a.id); }
+      catch (e1) { R.mesa.peer = null; $('pair-offer-state').textContent = 'Tentando de novo o servidor de conexão…'; t = await R.mesa.pareiaRapido(a.id); }
+      var alvo = urlRapida(t);
       if (seatEmPareamento !== a.id) return;
       pinta(qr, alvo); $('pair-offer').value = alvo;
       $('pair-offer-state').textContent = 'Pronto. No celular, toque em Entrar como celular e leia este QR (ou abra pela câmera do celular). Conecta sozinho.';
       fechaQuandoLigar(a.id);
     } catch (e) {
-      abreParManual(a, e.message + '. Usando o pareamento manual.');
+      abreParManual(a, e.message + '. Sem o servidor de conexão, usando o pareamento manual (só funciona em algumas redes).');
     }
   }
   async function abreParManual(a, msg) {
@@ -340,7 +347,7 @@
       aviso($('pair-status'), 'Código aceito. Conectando…', 'warn');
       var ok = await R.mesa.salas[id].espera(25000);
         if (ok) { aviso($('pair-status'), 'Celular conectado.', 'ok'); paraCamera(); fechaPonte(); setTimeout(function () { $('dialog-pair').close(); renderDevices(); if (!$('dialog-devices').open) $('dialog-devices').showModal(); }, 700); return true; }
-      novoQr('Não conectou. Gerei um QR novo: no celular toque em Voltar, Entrar como celular e leia de novo. Os dois precisam estar no mesmo Wi-Fi.');
+      novoQr('O modo manual não conectou com este celular (a rede bloqueia a conexão direta). Gerei um QR novo de conexão pela internet: no celular toque em Voltar, Entrar como celular e leia de novo.');
     } catch (e) { novoQr(e.message + ' Gerei um QR novo: leia de novo no celular.'); }
     return false;
   }
@@ -348,7 +355,7 @@
   function novoQr(msg) {
     var a = assentoAtual;
     if (!a || seatEmPareamento !== a.id || !$('dialog-pair').open) { aviso($('pair-status'), msg, 'err'); return; }
-    abreParManual(a).then(function () { aviso($('pair-status'), msg, 'err'); });
+    (R.rapidaDisponivel() ? abrePar(a) : abreParManual(a)).then(function () { aviso($('pair-status'), msg, 'err'); });
   }
   $('pair-connect').addEventListener('click', function () { conecta($('pair-answer').value); });
   $('pair-copy').addEventListener('click', function () { copia($('pair-offer').value, $('pair-offer')); aviso($('pair-status'), 'Código copiado. Cole no celular, no passo 1 de Entrar como celular.', 'ok'); });
@@ -412,8 +419,17 @@
       if (R.leRapido(texto)) {
         leitorCel.fecha(); travaPasso2(false);
         aviso($('join-status'), 'Conectando à mesa…', 'warn');
-        try { await R.celular.entraRapido(texto); aviso($('join-status'), 'Conectado!', 'ok'); }
-        catch (e) { aviso($('join-status'), e.message + ' Leia o QR da mesa de novo.', 'err'); leitorCel.abre(true); }
+          var erro = null;
+          for (var tentativa = 1; tentativa <= 3; tentativa++) {
+            try { await R.celular.entraRapido(texto); erro = null; break; }
+            catch (e) {
+              erro = e;
+              if (/não está esperando/.test(e.message)) break;
+              if (tentativa < 3) aviso($('join-status'), 'Ainda conectando… (tentativa ' + (tentativa + 1) + ' de 3)', 'warn');
+            }
+          }
+          if (!erro) aviso($('join-status'), 'Conectado!', 'ok');
+          else { aviso($('join-status'), erro.message + ' Leia o QR da mesa de novo.', 'err'); leitorCel.abre(true); }
         return;
       }
       aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
