@@ -17,6 +17,8 @@ const TURN_SECONDS = 60; // tempo para responder depois de abrir a dica (1:00)
 const REVEAL_SECONDS = 8; // o pop-up da resposta segue sozinho depois disso
 const COMMUNITY_KEY = 'escasquetei_community_cards_v1';
 const LEGACY_COMMUNITY_KEY = 'perfil8_community_cards_v1';
+const GAME_STATE_KEY = 'escasquetei_saved_game_v1';
+const SETUP_KEY = 'escasquetei_setup_v1';
 
 const state = {
   mode: 'auto', // 'auto' | 'human'
@@ -167,13 +169,52 @@ function shuffle(arr) {
   return copy;
 }
 
+// ---------- persistência híbrida (localStorage + Capacitor Preferences no APK) ----------
+function getNativePrefs() {
+  return window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.Preferences
+    ? window.Capacitor.Plugins.Preferences
+    : null;
+}
+
+function storageGetSync(key) {
+  try {
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+function storageSet(key, value) {
+  try {
+    localStorage.setItem(key, value);
+  } catch {
+    // Ignore storage quota errors
+  }
+  const prefs = getNativePrefs();
+  if (prefs) {
+    prefs.set({ key, value }).catch(() => {});
+  }
+}
+
+function storageRemove(key) {
+  try {
+    localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors
+  }
+  const prefs = getNativePrefs();
+  if (prefs) {
+    prefs.remove({ key }).catch(() => {});
+  }
+}
+
 function loadCommunityCards() {
   try {
-    let raw = localStorage.getItem(COMMUNITY_KEY);
+    let raw = storageGetSync(COMMUNITY_KEY);
     if (!raw) {
       // cartas salvas antes da troca de nome: leva para a chave nova
-      raw = localStorage.getItem(LEGACY_COMMUNITY_KEY);
-      if (raw) localStorage.setItem(COMMUNITY_KEY, raw);
+      raw = storageGetSync(LEGACY_COMMUNITY_KEY);
+      if (raw) storageSet(COMMUNITY_KEY, raw);
     }
     return raw ? JSON.parse(raw) : [];
   } catch {
@@ -182,17 +223,13 @@ function loadCommunityCards() {
 }
 
 function saveCommunityCards(cards) {
-  try {
-    localStorage.setItem(COMMUNITY_KEY, JSON.stringify(cards));
-  } catch {
-    // Ignore storage quota errors
-  }
+  storageSet(COMMUNITY_KEY, JSON.stringify(cards));
 }
 
 // Sem repetição entre partidas: cada aparelho lembra as cartas já jogadas e começa pelas inéditas.
 const SEEN_KEY = 'escasquetei-cartas-vistas';
-function loadSeen() { try { const v = JSON.parse(localStorage.getItem(SEEN_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
-function saveSeen(v) { try { localStorage.setItem(SEEN_KEY, JSON.stringify(v.slice(-2000))); } catch { /* sem espaço */ } }
+function loadSeen() { try { const v = JSON.parse(storageGetSync(SEEN_KEY) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } }
+function saveSeen(v) { storageSet(SEEN_KEY, JSON.stringify(v.slice(-2000))); }
 const cardKey = (c) => c.id || c.answer;
 
 function buildDeck() {
@@ -404,6 +441,7 @@ document.getElementById('btn-start-game').addEventListener('click', () => {
   elGame.hidden = false;
   elBtnNewGame.hidden = false;
   elMobileTabs.hidden = false;
+  saveSetupPrefs();
   if (preview) { preview.destroy(); preview = null; }
   if (board) board.destroy();
   board = createBoard(elBoardCanvas, false);
@@ -413,6 +451,7 @@ document.getElementById('btn-start-game').addEventListener('click', () => {
 });
 
 elBtnNewGame.addEventListener('click', () => {
+  clearSavedGameState();
   clearTurnTimer();
   clearInterval(revealTimer);
   revealThen = null;
@@ -919,6 +958,7 @@ document.getElementById('btn-bonus-miss').addEventListener('click', () => finish
 // Victory
 function showVictory(winner) {
   state.winner = { name: winner.name, pos: winner.pos, round: state.roundNumber };
+  clearSavedGameState();
   document.getElementById('victory-winner').textContent = `${winner.name} venceu!`;
   clearTurnTimer();
   const card = state.deck.length ? currentCard() : null;
@@ -1156,6 +1196,7 @@ function renderAll() {
   renderScoreboard();
   renderRoundPanel();
   renderMobileTabs();
+  saveGameState();
   if (typeof pushViews === 'function') pushViews();
 }
 
@@ -1239,6 +1280,254 @@ document.getElementById('community-form').addEventListener('submit', (e) => {
   renderCommunityList();
 });
 
+// ---------- salvar e retomar partida (Web + APK) ----------
+function saveSetupPrefs() {
+  try {
+    const names = [...elSetupPlayers.querySelectorAll('input')].map((inp) => inp.value.trim());
+    storageSet(SETUP_KEY, JSON.stringify({
+      mode: state.mode,
+      playerCount: state.playerCount,
+      names
+    }));
+  } catch {
+    // Ignore
+  }
+}
+
+function loadSetupPrefs() {
+  try {
+    const raw = storageGetSync(SETUP_KEY);
+    if (!raw) return;
+    const data = JSON.parse(raw);
+    if (data.mode === 'auto' || data.mode === 'human') {
+      state.mode = data.mode;
+      document.querySelectorAll('[data-mode]').forEach((b) =>
+        b.setAttribute('aria-pressed', String(b.dataset.mode === state.mode))
+      );
+      document.getElementById('mode-desc').textContent =
+        state.mode === 'auto'
+          ? 'Todos os jogadores dão palpites na tela; o sistema lê as dicas e valida as respostas.'
+          : 'Um jogador por rodada é o Mediador, vê a resposta secreta na cortina e julga os palpites da mesa.';
+    }
+    if (Number.isInteger(data.playerCount) && data.playerCount >= 2 && data.playerCount <= 6) {
+      state.playerCount = data.playerCount;
+      document.querySelectorAll('[data-count]').forEach((b) =>
+        b.setAttribute('aria-pressed', String(Number(b.dataset.count) === state.playerCount))
+      );
+    }
+    renderSetupPlayers();
+    if (Array.isArray(data.names)) {
+      const inputs = [...elSetupPlayers.querySelectorAll('input')];
+      inputs.forEach((inp, idx) => {
+        if (typeof data.names[idx] === 'string' && data.names[idx].trim()) {
+          inp.value = data.names[idx];
+        }
+      });
+    }
+    syncPreview();
+  } catch {
+    // Ignore
+  }
+}
+
+function buildSavedGamePayload() {
+  if (elGame.hidden || !state.players.length || state.winner) return null;
+  return {
+    v: 1,
+    mode: state.mode,
+    playerCount: state.playerCount,
+    players: state.players.map((p) => ({
+      id: p.id,
+      name: p.name,
+      color: p.color,
+      colorIdx: p.colorIdx,
+      pos: p.pos,
+      blueChips: p.blueChips
+    })),
+    deckKeys: state.deck.map(cardKey),
+    deckIndex: state.deckIndex,
+    roundNumber: state.roundNumber,
+    mediatorIndex: state.mediatorIndex,
+    turnIndex: state.turnIndex,
+    revealedClues: [...state.revealedClues.entries()],
+    eliminated: [...state.eliminated],
+    hasPickedClueThisTurn: state.hasPickedClueThisTurn,
+    roundClues: state.roundClues,
+    lastClue: state.lastClue,
+    remainingTurnMs: state.deadline != null ? Math.max(5000, state.deadline - Date.now()) : null,
+    bluePool: state.bluePool,
+    roundEnded: state.roundEnded,
+    blueReq: state.blueReq,
+    bonus: state.bonus && !state.bonus.finished ? {
+      playerIdx: state.bonus.playerIdx,
+      cardKey: cardKey(state.bonus.card),
+      clues: state.bonus.clues,
+      cluesDrawn: state.bonus.cluesDrawn
+    } : null,
+    banner: state.banner,
+    mobileTab: state.mobileTab,
+    savedAt: Date.now()
+  };
+}
+
+function saveGameState() {
+  const payload = buildSavedGamePayload();
+  if (!payload) return;
+  storageSet(GAME_STATE_KEY, JSON.stringify(payload));
+}
+
+function clearSavedGameState() {
+  storageRemove(GAME_STATE_KEY);
+}
+
+function restoreGameState(raw) {
+  try {
+    const data = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    if (!data || data.v !== 1 || !Array.isArray(data.players) || !data.players.length) return false;
+
+    const allCards = [...BASE_DECK, ...loadCommunityCards()];
+    const byKey = new Map(allCards.map((c) => [cardKey(c), c]));
+    let restoredDeck = Array.isArray(data.deckKeys)
+      ? data.deckKeys.map((k) => byKey.get(k)).filter(Boolean)
+      : [];
+    if (!restoredDeck.length) {
+      restoredDeck = buildDeck();
+    } else {
+      const present = new Set(restoredDeck.map(cardKey));
+      for (const c of allCards) {
+        if (!present.has(cardKey(c))) restoredDeck.push(c);
+      }
+    }
+
+    state.mode = data.mode === 'human' ? 'human' : 'auto';
+    state.playerCount = data.players.length;
+    state.players = data.players.map((p, idx) => ({
+      id: typeof p.id === 'number' ? p.id : idx,
+      name: String(p.name || `Jogador ${idx + 1}`),
+      color: p.color || PAWN_COLORS[idx % PAWN_COLORS.length],
+      colorIdx: typeof p.colorIdx === 'number' ? p.colorIdx : idx,
+      pos: Number(p.pos) || 0,
+      blueChips: Number(p.blueChips) || 0
+    }));
+    state.deck = restoredDeck;
+    state.deckIndex = Math.max(0, Number(data.deckIndex) || 0);
+    state.roundNumber = Math.max(1, Number(data.roundNumber) || 1);
+    state.mediatorIndex = Math.max(0, Math.min(state.players.length - 1, Number(data.mediatorIndex) || 0));
+    state.turnIndex = Math.max(0, Math.min(state.players.length - 1, Number(data.turnIndex) || 0));
+    state.revealedClues = new Map(Array.isArray(data.revealedClues) ? data.revealedClues : []);
+    state.eliminated = new Set(Array.isArray(data.eliminated) ? data.eliminated : []);
+    state.hasPickedClueThisTurn = Boolean(data.hasPickedClueThisTurn);
+    state.roundClues = Array.isArray(data.roundClues) && data.roundClues.length
+      ? data.roundClues
+      : shuffle(currentCard().clues);
+    state.lastClue = data.lastClue || null;
+    state.bluePool = Math.max(0, Number(data.bluePool) || 0);
+    state.secretVisible = false;
+    state.roundEnded = Boolean(data.roundEnded);
+    state.blueReq = data.blueReq != null ? Number(data.blueReq) : null;
+    state.winner = null;
+    state.mobileTab = data.mobileTab === 'board' ? 'board' : 'round';
+    state.bonus = null;
+
+    if (data.bonus && typeof data.bonus.playerIdx === 'number') {
+      const bonusCard = byKey.get(data.bonus.cardKey) || currentCard();
+      state.bonus = {
+        playerIdx: data.bonus.playerIdx,
+        card: bonusCard,
+        clues: Array.isArray(data.bonus.clues) ? data.bonus.clues : shuffle(bonusCard.clues),
+        cluesDrawn: Array.isArray(data.bonus.cluesDrawn) ? data.bonus.cluesDrawn : [],
+        finished: false
+      };
+    }
+
+    elSetup.hidden = true;
+    elGame.hidden = false;
+    elBtnNewGame.hidden = false;
+    elMobileTabs.hidden = false;
+    if (preview) { preview.destroy(); preview = null; }
+    if (board) board.destroy();
+    board = createBoard(elBoardCanvas, false);
+    wireBoardControls();
+
+    elSecretBox.hidden = true;
+    elBtnToggleSecret.textContent = 'Espiar a resposta';
+    elBtnToggleSecret.setAttribute('aria-expanded', 'false');
+    elGuessInput.value = '';
+
+    if (state.roundEnded) {
+      nextRound();
+      return true;
+    }
+
+    if (data.banner && data.banner.m) {
+      setBanner(data.banner.m, data.banner.t || 'neutral');
+    } else {
+      setBanner(`Partida retomada na rodada ${state.roundNumber}. Vez de ${state.players[state.turnIndex].name}.`);
+    }
+
+    if (!state.roundEnded && state.hasPickedClueThisTurn && typeof data.remainingTurnMs === 'number') {
+      armTurnTimer(Math.max(5000, data.remainingTurnMs));
+    } else {
+      clearTurnTimer();
+    }
+
+    renderAll();
+
+    if (state.bonus) {
+      const p = state.players[state.bonus.playerIdx];
+      document.getElementById('bonus-intro').textContent =
+        `${p.name} parou em uma casa ?! Peça até 5 dicas e dê apenas 1 palpite único.`;
+      document.getElementById('bonus-cat').textContent = state.bonus.card.category;
+      document.getElementById('bonus-input').value = '';
+      document.getElementById('bonus-secret-line').hidden = true;
+      document.getElementById('bonus-secret-line').textContent = '';
+      renderBonusDialog();
+      const bonusDlg = document.getElementById('dialog-bonus');
+      if (!bonusDlg.open) bonusDlg.showModal();
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function hydrateFromNativePrefs() {
+  const prefs = getNativePrefs();
+  if (!prefs) return;
+  try {
+    for (const key of [COMMUNITY_KEY, SEEN_KEY, SETUP_KEY]) {
+      if (!storageGetSync(key)) {
+        const res = await prefs.get({ key });
+        if (res && res.value) {
+          try { localStorage.setItem(key, res.value); } catch { /* ignore */ }
+        }
+      }
+    }
+    if (elGame.hidden && !storageGetSync(GAME_STATE_KEY)) {
+      const res = await prefs.get({ key: GAME_STATE_KEY });
+      if (res && res.value) {
+        try { localStorage.setItem(GAME_STATE_KEY, res.value); } catch { /* ignore */ }
+        restoreGameState(res.value);
+      }
+    }
+  } catch {
+    // Ignore native storage errors
+  }
+}
+
+// Salvar automaticamente quando o app vai para segundo plano ou fecha (crucial no APK Android)
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) saveGameState();
+});
+window.addEventListener('pagehide', saveGameState);
+window.addEventListener('beforeunload', saveGameState);
+document.addEventListener('pause', saveGameState);
+if (window.Capacitor && window.Capacitor.Plugins && window.Capacitor.Plugins.App && window.Capacitor.Plugins.App.addListener) {
+  window.Capacitor.Plugins.App.addListener('appStateChange', ({ isActive }) => {
+    if (!isActive) saveGameState();
+  });
+}
+
 // Register PWA Service Worker
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -1248,4 +1537,9 @@ if ('serviceWorker' in navigator) {
 
 // Initial render
 renderSetupPlayers();
+loadSetupPrefs();
 syncPreview();
+const savedRaw = storageGetSync(GAME_STATE_KEY);
+if (!savedRaw || !restoreGameState(savedRaw)) {
+  hydrateFromNativePrefs();
+}
