@@ -461,9 +461,12 @@
   var leitorCel = leitorDe({ video: $('join-video'), botao: $('join-cam'), painel: $('join-cam-status'), tipo: 0,
     dica: 'Câmera aberta. Aponte para o QR que aparece na tela da mesa.', aoLer: aceita });
 
-  var ultima = null;
+  var ultima = null, rodadaVista = null;
   R.celular.aoVisao = function (v) {
+    var cartaNova = v.ph === 'jogo' && v.rodada != null && rodadaVista !== null && v.rodada !== rodadaVista && !v.revela;
+    if (v.ph === 'lobby') rodadaVista = 0; else if (v.rodada != null) rodadaVista = v.rodada;
     ultima = v;
+    if (cartaNova && typeof window.spinCategory === 'function') window.spinCategory(v.cat);
     if (!modoCelular) return;
     $('screen-join').hidden = true; $('screen-remote').hidden = false;
     elTopbarStatus.textContent = v.nome ? 'Celular de ' + v.nome : 'Celular de jogador';
@@ -511,7 +514,7 @@
       var rest = Math.max(0, (prazoCel - Date.now()) / 1000);
       val.textContent = fmtCel(rest);
       var t = $('r-timer'); if (t) t.classList.toggle('turn-timer--low', rest <= 15);
-      var bar = $('r-timer-bar'); if (bar) bar.style.transform = 'scaleX(' + Math.min(1, rest / 90) + ')';
+      var bar = $('r-timer-bar'); if (bar) bar.style.transform = 'scaleX(' + Math.min(1, rest / 60) + ')';
     }
     setInterval(tickCel, 250);
 

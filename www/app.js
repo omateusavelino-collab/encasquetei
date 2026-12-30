@@ -13,7 +13,7 @@ const PAWN_COLORS = [
   'var(--color-pawn-6)'
 ];
 const BONUS_REWARDS = [10, 8, 6, 4, 2];
-const TURN_SECONDS = 90; // tempo para responder depois de abrir a dica (1:30)
+const TURN_SECONDS = 60; // tempo para responder depois de abrir a dica (1:00)
 const REVEAL_SECONDS = 8; // o pop-up da resposta segue sozinho depois disso
 const COMMUNITY_KEY = 'escasquetei_community_cards_v1';
 const LEGACY_COMMUNITY_KEY = 'perfil8_community_cards_v1';
@@ -246,7 +246,7 @@ function showToast(msg, tone = 'err') {
   toastTimer = setTimeout(() => { elToast.classList.remove('toast--show'); setTimeout(() => { elToast.hidden = true; }, 250); }, 2600);
 }
 
-// ---------- tempo para responder (1:30 depois de abrir a dica) ----------
+// ---------- tempo para responder (1:00 depois de abrir a dica) ----------
 let turnTimerId = 0;
 function clearTurnTimer() {
   clearTimeout(turnTimerId);
@@ -462,8 +462,45 @@ function startRound() {
   elBtnToggleSecret.setAttribute('aria-expanded', 'false');
   elGuessInput.value = '';
   setBanner(`${state.players[state.turnIndex].name}, escolha um número de 1 a 20 para abrir a rodada.`);
+  state.spinUntil = Date.now() + spinCategory(card.category);
   renderAll();
 }
+
+// ---------- roleta da categoria (curtinha, no começo de cada carta) ----------
+let spinTimers = [];
+function spinCategory(target, root = document.body) {
+  spinTimers.forEach(clearTimeout); spinTimers = [];
+  const old = root.querySelector(':scope > .cat-spin'); if (old) old.remove();
+  const cats = (window.ESCASQUETEI_CATEGORIES || [target]).slice();
+  const box = document.createElement('div');
+  box.className = 'cat-spin';
+  box.setAttribute('role', 'status'); box.setAttribute('aria-live', 'polite');
+  const card = document.createElement('div'); card.className = 'cat-spin-card';
+  const kicker = document.createElement('p'); kicker.className = 'cat-spin-kicker'; kicker.textContent = 'Sorteando a categoria';
+  const win = document.createElement('div'); win.className = 'cat-spin-window';
+  const word = document.createElement('div'); word.className = 'cat-spin-word';
+  const dots = document.createElement('div'); dots.className = 'cat-spin-dots';
+  const dotEls = cats.map((c) => { const d = document.createElement('span'); d.className = 'cat-spin-dot'; d.title = c; dots.appendChild(d); return d; });
+  win.appendChild(word); card.append(kicker, win, dots); box.appendChild(card); root.appendChild(box);
+  const show = (i, final) => {
+    word.textContent = cats[i];
+    word.classList.remove('cat-spin-tick', 'cat-spin-land'); void word.offsetWidth;
+    word.classList.add(final ? 'cat-spin-land' : 'cat-spin-tick');
+    dotEls.forEach((d, k) => d.classList.toggle('cat-spin-dot--on', k === i));
+  };
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const delays = reduce ? [] : [70, 70, 75, 85, 95, 110, 130, 155, 185, 225];
+  const end = Math.max(0, cats.indexOf(target));
+  let i = (end - delays.length % cats.length + cats.length * 3) % cats.length, t = 0;
+  delays.forEach((d) => { const k = i; spinTimers.push(setTimeout(() => show(k, false), t)); t += d; i = (i + 1) % cats.length; });
+  spinTimers.push(setTimeout(() => { show(end, true); kicker.textContent = 'Categoria'; }, t));
+  const total = t + 900;
+  spinTimers.push(setTimeout(() => { box.classList.add('cat-spin--out'); }, total - 200));
+  spinTimers.push(setTimeout(() => { box.remove(); }, total));
+  box.addEventListener('click', () => { spinTimers.forEach(clearTimeout); box.remove(); state.spinUntil = 0; });
+  return total;
+}
+window.spinCategory = spinCategory;
 
 function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false, deferBonus = false) {
   const p = state.players[playerIdx];
@@ -493,6 +530,7 @@ function advancePlayerPosition(playerIdx, delta, fromNormalScoring = false, defe
 
 function onCluePick(num) {
   if (state.roundEnded || state.revealedClues.has(num) || state.bonus || state.blueReq != null || state.reveal) return;
+  if (state.spinUntil && Date.now() < state.spinUntil) return;
   if (state.mode === 'auto' && state.hasPickedClueThisTurn) {
     setBanner(`${state.players[state.turnIndex].name}, dê seu palpite ou passe a vez antes de abrir outra dica.`, 'warn');
     return;
@@ -659,8 +697,7 @@ function applyVerdict(hit) {
     consumeBlueChip(pid);
     if (hit) { handleWinRound(pid); return; }
     showToast(`${state.players[pid].name} errou o palpite da Ficha Azul.`, 'err');
-    setBanner(`${state.players[pid].name} usou a Ficha Azul e errou. A ficha voltou para a mesa.`, 'warn');
-    renderAll();
+    passTurnAfterBlue(`${state.players[pid].name} usou a Ficha Azul e errou. A ficha voltou para a mesa.`);
     return;
   }
   if (hit) handleWinRound(state.turnIndex);
@@ -729,6 +766,12 @@ function consumeBlueChip(playerId) {
   }
 }
 
+// Ficha Azul errada: quem estava na vez não joga de novo, a vez segue para o próximo
+function passTurnAfterBlue(msg) {
+  const who = state.players[state.turnIndex];
+  passTurnToNext(`${msg} ${who.name} perdeu a vez.`, 'err');
+}
+
 function blueGuessAuto(pid, raw) {
   const p = state.players[pid];
   if (!p || p.blueChips < 1 || state.roundEnded || state.bonus || state.blueReq != null || state.reveal || state.mode !== 'auto') return false;
@@ -737,8 +780,7 @@ function blueGuessAuto(pid, raw) {
   if (isCorrect(currentCard(), raw)) handleWinRound(pid, raw);
   else {
     showToast(`${p.name} errou com a Ficha Azul: "${String(raw).trim().slice(0, 40)}"`, 'err');
-    setBanner(`${p.name} gastou a Ficha Azul, mas errou! O turno normal continua.`, 'err');
-    renderAll();
+    passTurnAfterBlue(`${p.name} gastou a Ficha Azul e errou ("${String(raw).trim().slice(0, 40)}").`);
   }
   return true;
 }
