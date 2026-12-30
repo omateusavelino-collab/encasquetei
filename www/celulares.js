@@ -301,7 +301,7 @@
     });
   }
 
-  // Caminho principal: um QR só, com internet (PeerJS). Sem internet, cai no pareamento manual de dois códigos.
+  // Caminho principal: um QR só, pelo relé na internet (funciona em qualquer rede). Sem internet, cai no pareamento manual de dois códigos.
   async function abrePar(a) {
     var qr = preparaJanela(a);
     manualMesa(false);
@@ -309,14 +309,14 @@
     try {
       var t;
       try { t = await R.mesa.pareiaRapido(a.id); }
-      catch (e1) { R.mesa.peer = null; $('pair-offer-state').textContent = 'Tentando de novo o servidor de conexão…'; t = await R.mesa.pareiaRapido(a.id); }
+      catch (e1) { $('pair-offer-state').textContent = 'Tentando de novo o servidor de conexão…'; t = await R.mesa.pareiaRapido(a.id); }
       var alvo = urlRapida(t);
       if (seatEmPareamento !== a.id) return;
       pinta(qr, alvo); $('pair-offer').value = alvo;
       $('pair-offer-state').textContent = 'Pronto. No celular, toque em Entrar como celular e leia este QR (ou abra pela câmera do celular). Conecta sozinho.';
       fechaQuandoLigar(a.id);
     } catch (e) {
-      abreParManual(a, e.message + '. Sem o servidor de conexão, usando o pareamento manual (só funciona em algumas redes).');
+      abreParManual(a, e.message + '. Usando o pareamento manual (dois QRs, só funciona em algumas redes Wi-Fi).');
     }
   }
   async function abreParManual(a, msg) {
@@ -400,7 +400,7 @@
     if (!/^#[jp]=/.test(location.hash)) leitorCel.abre(true);
   }
   function saiModoCelular() {
-    modoCelular = false;
+    modoCelular = false; parouDeTentar(); jaLigou = false;
     leitorCel.fecha();
     R.celular.sai();
     $('screen-join').hidden = true; $('screen-remote').hidden = true; elSetup.hidden = false;
@@ -418,18 +418,20 @@
       clearTimeout(reserva);
       if (R.leRapido(texto)) {
         leitorCel.fecha(); travaPasso2(false);
-        aviso($('join-status'), 'Conectando à mesa…', 'warn');
-          var erro = null;
-          for (var tentativa = 1; tentativa <= 3; tentativa++) {
-            try { await R.celular.entraRapido(texto); erro = null; break; }
-            catch (e) {
-              erro = e;
-              if (/não está esperando/.test(e.message)) break;
-              if (tentativa < 3) aviso($('join-status'), 'Ainda conectando… (tentativa ' + (tentativa + 1) + ' de 3)', 'warn');
-            }
+        jaLigou = false; parouDeTentar();
+        var passo = function (m) { aviso($('join-status'), m, 'warn'); };
+        passo('Conectando à mesa…');
+        var erro = null;
+        for (var tentativa = 1; tentativa <= 2; tentativa++) {
+          try { await R.celular.entraRapido(texto, tentativa > 1, passo); erro = null; break; }
+          catch (e) {
+            erro = e;
+            if (/não está esperando/.test(e.message)) break;
+            if (tentativa < 2) passo('Tentando de novo…');
           }
-          if (!erro) aviso($('join-status'), 'Conectado!', 'ok');
-          else { aviso($('join-status'), erro.message + ' Leia o QR da mesa de novo.', 'err'); leitorCel.abre(true); }
+        }
+        if (!erro) aviso($('join-status'), 'Conectado! Aguardando a mesa…', 'ok');
+        else { aviso($('join-status'), erro.message + ' Depois leia o QR da mesa de novo.', 'err'); leitorCel.abre(true); }
         return;
       }
       aviso($('join-status'), 'Lendo o código da mesa…', 'warn');
@@ -467,16 +469,38 @@
     elTopbarStatus.textContent = v.nome ? 'Celular de ' + v.nome : 'Celular de jogador';
     desenhaControle(v);
   };
+  // Se a ligação cair depois de conectada (tela apagou, Wi-Fi oscilou), o celular volta sozinho para o mesmo assento.
+  var jaLigou = false, religando = false, religaT = 0;
+  function parouDeTentar() { religando = false; clearTimeout(religaT); }
+  function telaCaiu(titulo, texto, tentando) {
+    $('screen-remote').hidden = false; $('screen-join').hidden = true;
+    var root = $('remote-root'); root.innerHTML = '';
+    var c = el('div', 'cell'); c.append(el('h2', null, titulo));
+    var p = el('p', 'lead', texto); p.setAttribute('aria-live', 'polite'); c.append(p);
+    var b = el('button', 'btn ' + (tentando ? 'btn--ghost' : 'btn--primary'), 'Ler o QR da mesa de novo'); b.type = 'button';
+    b.addEventListener('click', function () { parouDeTentar(); R.celular.sai(); $('screen-remote').hidden = true; $('screen-join').hidden = false; travaPasso2(false); $('join-offer').value = ''; $('join-answer').value = ''; aviso($('join-status'), ''); leitorCel.abre(true); });
+    c.append(b); root.append(c);
+    return p;
+  }
+  function religa(n) {
+    if (!modoCelular || !religando) return;
+    var p = telaCaiu('Reconectando…', 'A conexão com a mesa caiu. Tentando voltar sozinho (tentativa ' + n + ').', true);
+    R.celular.reconecta(function (m) { if (religando) p.textContent = m + ' (tentativa ' + n + ')'; }).then(function () {
+      religando = false;
+    }, function (e) {
+      if (!religando) return;
+      if (/não está esperando/.test(e.message) || n >= 30) { religando = false; telaCaiu('Conexão perdida', 'Não deu para voltar sozinho. ' + e.message, false); return; }
+      religaT = setTimeout(function () { religa(n + 1); }, 2000);
+    });
+  }
   R.celular.aoEstado = function (est) {
     if (!modoCelular) return;
-    if (est === 'caiu') {
-      $('screen-remote').hidden = false; $('screen-join').hidden = true;
-      var root = $('remote-root'); root.innerHTML = '';
-      var c = el('div', 'cell'); c.append(el('h2', null, 'Conexão perdida'), el('p', 'lead', 'Este celular saiu da conversa com a mesa. Confira o Wi-Fi e entre de novo.'));
-      var b = el('button', 'btn btn--primary', 'Entrar de novo'); b.type = 'button';
-      b.addEventListener('click', function () { $('screen-remote').hidden = true; $('screen-join').hidden = false; travaPasso2(false); $('join-offer').value = ''; $('join-answer').value = ''; aviso($('join-status'), ''); });
-      c.append(b); root.append(c);
-    }
+    if (est === 'ligada') { jaLigou = true; return; }
+    if (est !== 'caiu' || !jaLigou || religando) return;
+    var s = R.celular.sala;
+    if (s && s.motivoX) { telaCaiu('Desconectado pela mesa', 'A mesa desligou este celular. Para voltar, leia o QR da mesa de novo.', false); return; }
+    if (R.celular.ultimo) { religando = true; religa(1); return; }
+    telaCaiu('Conexão perdida', 'Este celular saiu da conversa com a mesa. Leia o QR da mesa de novo.', false);
   };
 
     function envia(a) { R.celular.acao(a); }

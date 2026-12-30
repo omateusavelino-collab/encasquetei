@@ -13,7 +13,7 @@ Jogo de pistas e palpites para **PC e Android**, construído com **HTML/CSS/Java
 - **Pop-up com a palavra** ao acertar, quando ninguém acerta, ao pular a carta e no bônus.
 - **Palpites tolerantes:** aceita acentos faltando, pequenos erros de digitação e, em Pessoa e Lugar, só parte do nome (ex.: “Frida” ou “Kahlo”).
 - **Dicas menos óbvias:** a ordem das dicas é embaralhada a cada carta e `npm run verify` barra dicas que citam a resposta, a letra inicial ou o tamanho da palavra.
-- **Celular com um QR só:** com internet, o celular conecta lendo um único QR (PeerJS, com servidores STUN e TURN para redes que bloqueiam a conexão direta). Sem internet, o pareamento manual de dois QRs continua disponível.
+- **Celular com um QR só:** com internet, o celular conecta lendo um único QR. A conversa entre mesa e celular passa por um relé MQTT sobre WebSocket seguro (quatro servidores públicos em paralelo: EMQX, HiveMQ, Eclipse e Mosquitto), então não depende de conexão direta entre aparelhos e funciona em qualquer rede, inclusive Wi-Fi que isola aparelhos e 4G. Se a ligação cair (tela apagou, Wi-Fi oscilou), o celular volta sozinho para o mesmo assento. Sem internet, o pareamento manual de dois QRs (WebRTC direto) continua disponível.
 - **Baralho com 101 cartas, sem repetição entre partidas:** cada aparelho lembra as cartas já jogadas e começa pelas inéditas.
 - **Fichas Vermelhas, Ficha Amarela e Fichas Azuis** com pontuação fiel ao jogo e **Cartela-Bônus (`?`)**.
 - **Funciona offline** como PWA e gera **APK Android** automático via GitHub Actions.
